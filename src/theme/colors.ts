@@ -4,6 +4,7 @@ export const colors = {
   surfaceMuted: '#181b22',
   accent: '#4e9cff',
   accentSoft: 'rgba(78, 156, 255, 0.12)',
+  successSoft: 'rgba(52, 199, 89, 0.18)',
   textPrimary: '#f5f5f7',
   textSecondary: '#a0a4b0',
   borderSoft: 'rgba(255,255,255,0.06)',

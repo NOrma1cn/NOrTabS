@@ -1,124 +1,39 @@
-import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, useWindowDimensions, Pressable, Image, Animated, Modal } from 'react-native';
-import { useRoute, useNavigation, RouteProp } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import React, { useMemo, useCallback } from 'react';
+import { View, StyleSheet } from 'react-native';
 import { WebView } from 'react-native-webview';
-import { colors } from '../theme/colors';
-import type { RootStackParamList } from '../navigation/RootNavigator';
-import { fetchVideoDetail, fetchPopularVideos, fetchVideoPlayUrl } from '../api/bilibili';
-import type { VideoCard } from '../types/video';
+import { getDanmakuEngineCode } from './PlayerDanmaku';
 
-type Route = RouteProp<RootStackParamList, 'VideoDetail'>;
-
-interface DetailState {
-  title: string;
-  desc: string;
-  upName: string;
-  play: number;
-  danmaku: number;
-  cid?: number;
+interface DanmakuItem {
+  time: number;
+  text: string;
+  color: string;
+  mode: number;
+  size: number;
 }
 
-export default function VideoDetailScreen() {
-  const route = useRoute<Route>();
-  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { video } = route.params;
-  const { width } = useWindowDimensions();
-  const [detail, setDetail] = useState<DetailState | null>(null);
-  const [upNext, setUpNext] = useState<VideoCard[]>([]);
-  const [coverVisible, setCoverVisible] = useState(true);
-  const coverOpacity = useRef(new Animated.Value(1)).current;
-  const [playUrl, setPlayUrl] = useState<string | null>(null);
-  const [playUrlTried, setPlayUrlTried] = useState(false);
-  const [infoVisible, setInfoVisible] = useState(false);
-  const [commentsVisible, setCommentsVisible] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+interface FocusPlayerProps {
+  playUrl: string | null;
+  danmakus: DanmakuItem[];
+  showDanmaku: boolean;
+  onReady: () => void;
+  onMessage: (data: any) => void;
+  onLoadEnd: () => void;
+}
 
-  const isNarrow = width < 900;
+export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
+  ({ playUrl, danmakus, showDanmaku, onReady, onMessage, onLoadEnd }, ref) => {
+    const playerHtml = useMemo(() => {
+      if (!playUrl) return null;
+      const escapedUrl = playUrl.replace(/"/g, '&quot;');
+      const danmakuCode = getDanmakuEngineCode();
 
-  useEffect(() => {
-    let mounted = true;
-    fetchVideoDetail(video.bvid)
-      .then((view) => {
-        if (!mounted) return;
-        const firstPage = view.pages?.[0];
-        setDetail({
-          title: view.title,
-          desc: view.desc,
-          upName: view.owner?.name ?? video.upName,
-          play: view.stat?.view ?? video.play,
-          danmaku: view.stat?.danmaku ?? video.danmaku,
-          cid: firstPage?.cid,
-        });
-      })
-      .catch((e) => {
-        console.warn('detail error', e);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [video]);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetchPopularVideos(1, 8)
-      .then((list) => {
-        if (cancelled) return;
-        setUpNext(list.filter((v) => v.bvid !== video.bvid));
-      })
-      .catch((e) => console.warn('upNext error', e));
-    return () => {
-      cancelled = true;
-    };
-  }, [video.bvid]);
-
-  const merged = {
-    title: detail?.title ?? video.title,
-    upName: detail?.upName ?? video.upName,
-    play: detail?.play ?? video.play,
-    danmaku: detail?.danmaku ?? video.danmaku,
-    desc: detail?.desc ?? '',
-    cid: detail?.cid,
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    setPlayUrl(null);
-    setPlayUrlTried(false);
-
-    const cidToUse = merged.cid;
-    if (!cidToUse) {
-      return;
-    }
-
-    fetchVideoPlayUrl({ bvid: video.bvid, aid: video.aid, cid: cidToUse })
-      .then((url) => {
-        if (cancelled) return;
-        setPlayUrl(url);
-        setPlayUrlTried(true);
-      })
-      .catch((e) => {
-        console.warn('playUrl fetch error', e);
-        if (!cancelled) {
-          setPlayUrl(null);
-          setPlayUrlTried(true);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [merged.cid, video.aid, video.bvid]);
-
-  const playerHtml = useMemo(() => {
-    if (!playUrl) return null;
-    const escapedUrl = playUrl.replace(/"/g, '&quot;');
-    return `<!DOCTYPE html>
+      return `<!DOCTYPE html>
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <script src="https://cdn.jsdelivr.net/npm/flv.js@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/pixi.js@7.x/dist/browser/pixi.min.js"></script>
     <style>
       @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap');
 
@@ -175,6 +90,37 @@ export default function VideoDetailScreen() {
         height: 100%;
         background: #000;
         object-fit: contain;
+      }
+
+      .danmaku-layer {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        overflow: hidden;
+        z-index: 30;
+      }
+
+      .danmaku-layer canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      .danmaku-item {
+        position: absolute;
+        white-space: nowrap;
+        color: #fff;
+        font-weight: 600;
+        text-shadow: 1px 1px 2px rgba(0,0,0,0.7);
+        animation: fly linear forwards;
+        will-change: transform;
+        left: 100%;
+        z-index: 99;
+      }
+
+      @keyframes fly {
+        from { transform: translateX(0); }
+        to { transform: translateX(-220%); }
       }
 
       .scrub-time-display {
@@ -264,6 +210,14 @@ export default function VideoDetailScreen() {
       }
 
       .video-title { color: var(--white); font-size: 15px; font-weight: 500; }
+
+      .right-tools { display: flex; align-items: center; gap: 12px; }
+      .btn-quality {
+        height: 30px; padding: 0 12px; border-radius: 999px;
+        background: rgba(255,255,255,0.15);
+        border: 1px solid rgba(255,255,255,0.2);
+        color: #fff; font-weight: 700; font-size: 12px;
+      }
 
       .btn-rect {
         background: transparent;
@@ -368,6 +322,173 @@ export default function VideoDetailScreen() {
       .dt-active { animation: panelFlash 0.4s ease-out forwards; }
 
       @keyframes panelFlash { 0% { opacity: 0; } 20% { opacity: 1; } 100% { opacity: 0; } }
+
+      /* ===== Twitch 风格 Chat UI ===== */
+      :root {
+        --twitch-bg: #18181b;
+        --twitch-bg-alt: #0e0e10;
+        --twitch-border: #2f2f35;
+        --twitch-text: #efeff1;
+        --twitch-purple: #9147ff;
+        --twitch-purple-hover: #772ce8;
+        --twitch-input-bg: #18181b;
+        --twitch-input-border: #5a5a5e;
+      }
+
+      .chat-container {
+        position: absolute;
+        top: 6%;
+        right: 2%;
+        width: 320px;
+        height: 60%;
+        background-color: rgba(24, 24, 27, 0.96);
+        border-radius: 8px;
+        border: 1px solid var(--twitch-border);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        z-index: 40;
+        pointer-events: auto;
+        display: none; /* 外部已有聊天面板，这里隐藏避免遮挡画面 */
+      }
+
+      .chat-header {
+        height: 36px;
+        border-bottom: 1px solid var(--twitch-border);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--twitch-text);
+        font-weight: 600;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        flex-shrink: 0;
+      }
+
+      .chat-messages {
+        flex-grow: 1;
+        overflow-y: auto;
+        padding: 8px 8px 0 8px;
+        font-size: 12px;
+        line-height: 18px;
+        scrollbar-width: thin;
+        scrollbar-color: #38383b transparent;
+      }
+
+      .chat-messages::-webkit-scrollbar {
+        width: 6px;
+      }
+      .chat-messages::-webkit-scrollbar-thumb {
+        background-color: #38383b;
+        border-radius: 3px;
+      }
+
+      .message-line {
+        margin-bottom: 4px;
+        word-wrap: break-word;
+        color: var(--twitch-text);
+        animation: fadeIn 0.12s ease-out;
+      }
+
+      @keyframes fadeIn {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
+
+      .badges {
+        display: inline-flex;
+        vertical-align: middle;
+        margin-right: 4px;
+        align-items: center;
+      }
+      .badge {
+        width: 16px;
+        height: 16px;
+        border-radius: 2px;
+        margin-right: 2px;
+        background-size: contain;
+        display: inline-block;
+      }
+
+      .badge-mod {
+        background-color: #00ad03;
+      }
+
+      .badge-prime {
+        background-color: #3b99ff;
+      }
+
+      .username {
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .colon {
+        color: var(--twitch-text);
+        margin: 0 2px;
+      }
+
+      .chat-input-area {
+        padding: 6px 8px 8px 8px;
+        background-color: var(--twitch-bg);
+        border-top: 1px solid var(--twitch-border);
+        flex-shrink: 0;
+      }
+
+      .input-wrapper {
+        background-color: var(--twitch-input-bg);
+        border: 1px solid var(--twitch-input-border);
+        border-radius: 4px;
+        padding: 2px;
+      }
+
+      .input-wrapper:focus-within {
+        border-color: var(--twitch-purple);
+        background-color: #000;
+      }
+
+      .chat-textarea {
+        width: 100%;
+        max-height: 46px;
+        min-height: 30px;
+        background-color: transparent;
+        color: var(--twitch-text);
+        border: none;
+        resize: none;
+        outline: none;
+        font-size: 12px;
+        padding: 3px;
+        line-height: 1.4;
+      }
+
+      .chat-textarea::placeholder {
+        color: #adadb8;
+      }
+
+      .chat-controls {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        margin-top: 4px;
+        column-gap: 6px;
+      }
+
+      .chat-btn {
+        background-color: var(--twitch-purple);
+        color: white;
+        border: none;
+        padding: 4px 8px;
+        border-radius: 4px;
+        font-weight: 600;
+        font-size: 11px;
+        cursor: pointer;
+        transition: background 0.2s;
+      }
+
+      .chat-btn:hover {
+        background-color: var(--twitch-purple-hover);
+      }
     </style>
   </head>
   <body>
@@ -399,9 +520,12 @@ export default function VideoDetailScreen() {
             <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
           </button>
           <div class="video-title">Bilibili Focus Player</div>
-          <button class="btn-rect btn-icon-sm" id="fullscreenBtn">
-            <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M7 14h2v3h3v2H7v-5zm0-4h2V7h3V5H7v5zm9 7v-3h2v5h-5v-2h3zm-3-12v-2h5v5h-2V7h-3z"/></svg>
-          </button>
+          <div class="right-tools">
+            <button class="btn-rect btn-quality" id="qualityBtn"><span id="qualityText">HD</span></button>
+            <button class="btn-rect btn-icon-sm" id="fullscreenBtn">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M7 14h2v3h3v2H7v-5zm0-4h2V7h3V5H7v5zm9 7v-3h2v5h-5v-2h3zm-3-12v-2h5v5h-2V7h-3z"/></svg>
+            </button>
+          </div>
         </div>
 
         <div class="center-controls">
@@ -432,6 +556,25 @@ export default function VideoDetailScreen() {
       </div>
 
       <div class="mini-progress"><div class="mini-fill" id="miniFill"></div></div>
+      <div class="danmaku-layer" id="danmakuLayer"></div>
+
+      <!-- 右上角 Twitch 风格聊天面板 -->
+      <div class="chat-container">
+        <div class="chat-header">弹幕聊天</div>
+        <div class="chat-messages" id="chatMessages">
+          <div class="message-line">
+            <span class="text" style="color:#adadb8;">欢迎来到聊天室，弹幕将以聊天形式展示</span>
+          </div>
+        </div>
+        <div class="chat-input-area">
+          <div class="input-wrapper">
+            <textarea id="chatInput" class="chat-textarea" placeholder="发送消息（本地）..."></textarea>
+          </div>
+          <div class="chat-controls">
+            <button class="chat-btn" id="chatSendBtn">发送</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <script>
@@ -453,8 +596,15 @@ export default function VideoDetailScreen() {
         var seekFwd = document.getElementById('seekFwd');
         var video = document.getElementById('videoElement');
         var fullscreenBtn = document.getElementById('fullscreenBtn');
+        var qualityBtn = document.getElementById('qualityBtn');
+        var qualityText = document.getElementById('qualityText');
+        var currentQualityLabel = 'HD';
         var brightnessIndicator = document.getElementById('brightnessIndicator');
         var volumeIndicator = document.getElementById('volumeIndicator');
+        var danmakuLayer = document.getElementById('danmakuLayer');
+        var chatMessages = document.getElementById('chatMessages');
+        var chatInput = document.getElementById('chatInput');
+        var chatSendBtn = document.getElementById('chatSendBtn');
 
         var isPlaying = false;
         var hideTimer = null;
@@ -463,13 +613,52 @@ export default function VideoDetailScreen() {
         var lastPercent = 0;
         var brightnessLevel = 1;
         var volumeLevel = (typeof video.volume === 'number') ? video.volume : 1;
-        var indicatorTimer = null;
         var gestureActive = false;
-        var gestureMode = null; // 'brightness' | 'volume'
+        var gestureMode = null;
         var startX = 0;
         var startY = 0;
         var lastTapTime = 0;
         var singleTapTimer = null;
+
+        // Twitch chat 风格：用户名 & 颜色池
+        var chatUsernames = [
+          'PogChampUser', 'Kappa123', 'LULFan', 'TwitchViewer',
+          'GamerPro', 'CatLover', 'SpeedRunner', 'JustWatching',
+          'DanmakuFan', 'LiveUser'
+        ];
+
+        var chatColors = [
+          '#ff0000', '#0000ff', '#008000', '#b22222', '#ff7f50',
+          '#9acd32', '#ff4500', '#2e8b57', '#daa520', '#d2691e',
+          '#5f9ea0', '#1e90ff', '#ff69b4', '#8a2be2', '#00ff7f'
+        ];
+
+        function scrollChatToBottom() {
+          if (!chatMessages) return;
+          chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        function appendChatFromDanmaku(item) {
+          if (!chatMessages || !item || !item.text) return;
+          var text = String(item.text || '');
+          if (!text) return;
+
+          // 根据 time 做一个伪随机索引用于稳定用户名/颜色
+          var idxBase = Math.abs(Math.floor(item.time * 10)) || 0;
+          var uname = chatUsernames[idxBase % chatUsernames.length];
+          var ucolor = chatColors[idxBase % chatColors.length];
+
+          var div = document.createElement('div');
+          div.className = 'message-line';
+          div.innerHTML =
+            '<span class="badges"></span>' +
+            '<span class="username" style="color:' + ucolor + '">' + uname + '</span>' +
+            '<span class="colon">:</span>' +
+            '<span class="text">' + text.replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</span>';
+
+          chatMessages.appendChild(div);
+          scrollChatToBottom();
+        }
 
         function formatTime(seconds) {
           if (!isFinite(seconds) || seconds < 0) return '00:00';
@@ -510,7 +699,6 @@ export default function VideoDetailScreen() {
           if (!el) return;
           el.textContent = text;
           el.classList.add('show');
-          // 为每个元素单独保存定时器，避免两个 HUD 互相覆盖状态
           if (el.__timerId) {
             clearTimeout(el.__timerId);
           }
@@ -554,9 +742,18 @@ export default function VideoDetailScreen() {
               if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
                 window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'toggle_fullscreen' }));
               }
-            } catch (err) {
-              // ignore
-            }
+            } catch (err) {}
+          });
+        }
+
+        if (qualityBtn) {
+          qualityBtn.addEventListener('click', function(e) {
+            e.stopPropagation();
+            try {
+              if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+                window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'cycle_quality' }));
+              }
+            } catch (err) {}
           });
         }
 
@@ -675,7 +872,7 @@ export default function VideoDetailScreen() {
 
           if (e.preventDefault) e.preventDefault();
 
-          var delta = -dy / 120; // 提高灵敏度
+          var delta = -dy / 120;
           if (gestureMode === 'brightness') {
             brightnessLevel += delta;
             if (brightnessLevel < 0.1) brightnessLevel = 0.1;
@@ -734,10 +931,213 @@ export default function VideoDetailScreen() {
           });
         }
 
+        // 监听来自 RN 的消息，更新清晰度标签
+        window.addEventListener('message', function(ev) {
+          try {
+            var data = ev && ev.data ? JSON.parse(ev.data) : null;
+            if (!data || !data.type) return;
+            if (data.type === 'quality_label') {
+              currentQualityLabel = String(data.payload || 'HD');
+              if (qualityText) qualityText.textContent = currentQualityLabel;
+            }
+          } catch (e) {}
+        });
+
+        // 通知 React Native：播放器 UI 初始化完成
+        try {
+          if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+            window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'player_ready' }));
+          }
+        } catch (e) {}
+
+        function initPixi() {
+          if (!danmakuLayer || pixiApp || !window.PIXI) return;
+          pixiApp = new PIXI.Application({
+            resizeTo: danmakuLayer,
+            backgroundAlpha: 0,
+            antialias: true,
+          });
+          danmakuLayer.innerHTML = '';
+          danmakuLayer.appendChild(pixiApp.view);
+          dmContainer = new PIXI.Container();
+          pixiApp.stage.addChild(dmContainer);
+          lastByLane = [];
+          for (var i = 0; i < laneCount; i++) lastByLane.push(null);
+
+          pixiApp.ticker.add(function() {
+            var timelineNow = video.currentTime || 0;
+            var viewWidth = pixiApp.renderer.width || danmakuLayer.clientWidth || 1;
+
+            for (var i = activeBullets.length - 1; i >= 0; i--) {
+              var b = activeBullets[i];
+              var elapsed = Math.max(0, timelineNow - b.startTime);
+              var progress = b.duration > 0 ? elapsed / b.duration : 1;
+              var w = b.width || b.sprite.width || 0;
+              var totalDistance = viewWidth + w + 80;
+              var currentX = viewWidth + 40 - totalDistance * progress;
+              b.sprite.x = currentX;
+
+              if (currentX < -b.sprite.width - 20) {
+                if (dmContainer && b.sprite.parent === dmContainer) {
+                  dmContainer.removeChild(b.sprite);
+                }
+                activeBullets.splice(i, 1);
+                if (lastByLane[b.lane] === b) {
+                  lastByLane[b.lane] = null;
+                }
+              }
+            }
+
+            var nowTs = performance.now();
+
+            function updateFixed(list) {
+              for (var j = list.length - 1; j >= 0; j--) {
+                var fb = list[j];
+                var life = (nowTs - fb.startAt) / 1000;
+                if (life > fb.duration) {
+                  if (dmContainer && fb.sprite.parent === dmContainer) {
+                    dmContainer.removeChild(fb.sprite);
+                  }
+                  list.splice(j, 1);
+                } else if (life > fb.duration - 0.5) {
+                  fb.sprite.alpha = Math.max(0, (fb.duration - life) / 0.5);
+                }
+              }
+            }
+
+            updateFixed(fixedTopBullets);
+            updateFixed(fixedBottomBullets);
+          });
+        }
+
+        function pickLaneForScroll(sprite) {
+          if (!pixiApp) return 0;
+          var width = pixiApp.renderer.width || danmakuLayer.clientWidth || 1;
+          var timelineNow = video.currentTime || 0;
+          var bestLane = -1;
+          var bestSpace = -Infinity;
+          var gap = Math.max(sprite.width + 40, 80);
+
+          for (var i = 0; i < laneCount; i++) {
+            var last = lastByLane[i];
+            if (!last) return i;
+
+            var lastTotal = width + last.width + 80;
+            var lastElapsed = Math.max(0, timelineNow - last.startTime);
+            var lastProgress = last.duration > 0 ? lastElapsed / last.duration : 1;
+            var lastX = width + 40 - lastTotal * lastProgress;
+            var space = lastX - gap;
+
+            if (lastX < width - gap) {
+              return i;
+            }
+            if (space > bestSpace) {
+              bestSpace = space;
+              bestLane = i;
+            }
+          }
+          return bestSpace < 0 ? -1 : bestLane;
+        }
+
+        function spawnScrollDanmaku(item) {
+          if (!pixiApp || !dmContainer) return;
+          var textStr = String(item.text || '');
+          if (!textStr) return;
+
+          var style = {
+            fill: item.color || '#ffffff',
+            fontSize: item.size || 24,
+            fontFamily: 'SimHei, Arial, sans-serif',
+            fontWeight: 'bold',
+            stroke: '#000000',
+            strokeThickness: 3,
+            padding: 4,
+          };
+          var sprite = new PIXI.Text(textStr, style);
+          if (sprite.updateText) sprite.updateText(true);
+
+          var width = pixiApp.renderer.width || danmakuLayer.clientWidth || 1;
+          var height = pixiApp.renderer.height || danmakuLayer.clientHeight || 1;
+
+          var lane = pickLaneForScroll(sprite);
+          if (lane === -1) {
+            return;
+          }
+          var laneH = height / laneCount;
+          sprite.y = laneH * lane + laneH * 0.15;
+
+          var startX = width + 40;
+          sprite.x = startX;
+
+          var fixedDuration = 3.2 + textStr.length * 0.04;
+          fixedDuration = Math.min(6.5, Math.max(2.8, fixedDuration));
+
+          dmContainer.addChild(sprite);
+          var measuredWidth = (sprite.getBounds && sprite.getBounds().width) || sprite.width;
+          var bullet = {
+            sprite: sprite,
+            lane: lane,
+            width: measuredWidth,
+            duration: fixedDuration,
+            startTime: video.currentTime || 0,
+          };
+          activeBullets.push(bullet);
+          lastByLane[lane] = bullet;
+        }
+
+        function spawnFixedDanmaku(item, mode) {
+          if (!pixiApp || !dmContainer) return;
+          var textStr = String(item.text || '');
+          if (!textStr) return;
+
+          var style = {
+            fill: item.color || '#ffffff',
+            fontSize: (item.size || 25) + 2,
+            fontFamily: 'Arial, system-ui, -apple-system, BlinkMacSystemFont',
+            fontWeight: 'bold',
+            stroke: '#000000',
+            strokeThickness: 3,
+          };
+          var sprite = new PIXI.Text(textStr, style);
+          var width = pixiApp.renderer.width || danmakuLayer.clientWidth || 1;
+          var height = pixiApp.renderer.height || danmakuLayer.clientHeight || 1;
+
+          sprite.x = (width - sprite.width) / 2;
+          var margin = 24;
+          var duration = 4;
+
+          if (mode === 5) {
+            sprite.y = margin;
+            fixedTopBullets.push({ sprite: sprite, startAt: performance.now(), duration: duration });
+          } else {
+            sprite.y = height - sprite.height - margin;
+            fixedBottomBullets.push({ sprite: sprite, startAt: performance.now(), duration: duration });
+          }
+
+          sprite.alpha = 1;
+          dmContainer.addChild(sprite);
+        }
+
+        // 简单 DOM 弹幕引擎：
+        // - 速度随文字长度变化（越长越慢）
+        // - 垂直位置在可视高度内连续随机分布
+        function spawnDanmaku(item) {
+          // 旧的 DOM 弹幕实现已废弃，保留空函数占位，避免影响其它逻辑。
+        }
+
         video.addEventListener('play', function() {
           isPlaying = true;
           updatePlayIcon();
           scheduleHide();
+
+          // 恢复所有 DOM 弹幕动画
+          try {
+            if (document.getAnimations) {
+              document.getAnimations().forEach(function (a) {
+                try { a.play(); } catch (e) {}
+              });
+            }
+          } catch (e) {}
         });
 
         video.addEventListener('pause', function() {
@@ -745,6 +1145,15 @@ export default function VideoDetailScreen() {
           updatePlayIcon();
           showUI();
           clearTimeout(hideTimer);
+
+          // 暂停所有 DOM 弹幕动画
+          try {
+            if (document.getAnimations) {
+              document.getAnimations().forEach(function (a) {
+                try { a.pause(); } catch (e) {}
+              });
+            }
+          } catch (e) {}
         });
 
         video.addEventListener('durationchange', function() {
@@ -756,6 +1165,13 @@ export default function VideoDetailScreen() {
 
         video.addEventListener('timeupdate', function() {
           syncFromVideo();
+          try {
+            if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+              window.ReactNativeWebView.postMessage(
+                JSON.stringify({ type: 'time', currentTime: video.currentTime || 0 })
+              );
+            }
+          } catch (e) {}
         });
 
         var isFlv = url.indexOf('.flv') !== -1;
@@ -773,412 +1189,117 @@ export default function VideoDetailScreen() {
         } else {
           playDirect();
         }
+
+        function renderDanmaku() {
+          if (!danmakuEnabled) return;
+          var now = video.currentTime || 0;
+          if (!isPlaying) {
+            lastDmTime = now;
+            return;
+          }
+
+          // 后退：时间轴回跳，重置索引并清空弹幕
+          if (now + 0.5 < lastDmTime) {
+            danmakuIdx = 0;
+            if (dmContainer) dmContainer.removeChildren();
+            activeBullets = [];
+            fixedTopBullets = [];
+            fixedBottomBullets = [];
+            for (var i = 0; i < lastByLane.length; i++) lastByLane[i] = null;
+          }
+          // 大幅快进：清空屏幕，并把索引跳到当前时间附近
+          else if (now - lastDmTime > 1.0) {
+            if (dmContainer) dmContainer.removeChildren();
+            activeBullets = [];
+            fixedTopBullets = [];
+            fixedBottomBullets = [];
+            for (var i = 0; i < lastByLane.length; i++) lastByLane[i] = null;
+            while (danmakuIdx < danmakuQueue.length && danmakuQueue[danmakuIdx].time < now) {
+              danmakuIdx++;
+            }
+          }
+
+          lastDmTime = now;
+
+          // 根据时间轴调度 Pixi 弹幕（滚动/顶/底）
+          while (
+            danmakuIdx < danmakuQueue.length &&
+            danmakuQueue[danmakuIdx].time <= now + 0.25
+          ) {
+            var item = danmakuQueue[danmakuIdx];
+            danmakuIdx++;
+
+            var mode = item.mode || 1;
+            if (mode === 4 || mode === 5) {
+              spawnFixedDanmaku(item, mode);
+            } else {
+              spawnScrollDanmaku(item);
+            }
+          }
+        }
+
+        // 弹幕由共享引擎 PlayerDanmaku 负责
+        ${danmakuCode}
       })();
     </script>
   </body>
 </html>`;
-  }, [playUrl]);
+    }, [playUrl, danmakus, showDanmaku]);
 
-  const handleSelectUpNext = (item: VideoCard) => {
-    navigation.push('VideoDetail', { video: item });
-  };
+    const handleWebMessage = useCallback(
+      (event: any) => {
+        try {
+          const data =
+            typeof event?.nativeEvent?.data === 'string' ? JSON.parse(event.nativeEvent.data) : null;
+          if (!data) return;
+          if (data.type === 'player_ready') {
+            onReady();
+          }
+          onMessage(data);
+        } catch {
+          // ignore
+        }
+      },
+      [onReady, onMessage]
+    );
 
-  const handlePlayerLoaded = () => {
-    Animated.timing(coverOpacity, {
-      toValue: 0,
-      duration: 260,
-      useNativeDriver: true,
-    }).start(() => setCoverVisible(false));
-  };
-
-  const handleWebMessage = useCallback((event: any) => {
-    try {
-      const data = typeof event?.nativeEvent?.data === 'string' ? JSON.parse(event.nativeEvent.data) : null;
-      if (!data) return;
-      if (data.type === 'toggle_fullscreen') {
-        setIsFullscreen((prev) => !prev);
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  return (
-    <View style={[styles.root, isNarrow && styles.rootNarrow]}>
-      <View
-        style={[
-          styles.mainStage,
-          isNarrow && styles.mainStageNarrow,
-          isFullscreen && styles.mainStageFullscreen,
-        ]}
-      >
-        <View style={styles.videoContainer}>
-          {playerHtml ? (
-            <WebView
-              source={{ html: playerHtml, baseUrl: 'https://www.bilibili.com' }}
-              style={styles.webview}
-              allowsFullscreenVideo
-              mediaPlaybackRequiresUserAction={false}
-              javaScriptEnabled
-              onMessage={handleWebMessage}
-              nestedScrollEnabled={false}
-              bounces={false}
-              onLoadEnd={handlePlayerLoaded}
-            />
-          ) : (
-            <View style={styles.videoFallback}>
-              <Text style={styles.videoFallbackText}>
-                {playUrlTried ? '视频解析失败，请检查登录状态或稍后重试' : '正在解析视频地址…'}
-              </Text>
-            </View>
-          )}
-          {coverVisible && video.cover ? (
-            <Animated.Image
-              source={{ uri: video.cover }}
-              style={[styles.coverOverlay, { opacity: coverOpacity }]}
-              resizeMode="cover"
-            />
-          ) : null}
-        </View>
-        {!isFullscreen && (
-          <View style={styles.infoBlock}>
-            <Text style={styles.title} numberOfLines={2}>
-              {merged.title}
-            </Text>
-            <View style={styles.metaLine}>
-              <Text style={styles.metaText}>{merged.upName}</Text>
-              <Text style={styles.metaText}>{formatCount(merged.play)} 次观看</Text>
-              <Text style={styles.metaText}>弹幕 {formatCount(merged.danmaku)}</Text>
-            </View>
-            <View style={styles.actionBar}>
-              <Pressable style={[styles.btn, styles.btnPrimary]} android_ripple={{ color: 'rgba(0,0,0,0.1)' }}>
-                <Text style={[styles.btnText, styles.btnTextPrimary]}>关注</Text>
-              </Pressable>
-              <Pressable style={styles.btn} android_ripple={{ color: 'rgba(255,255,255,0.08)' }}>
-                <Text style={styles.btnText}>点赞</Text>
-              </Pressable>
-              <Pressable style={styles.btn} android_ripple={{ color: 'rgba(255,255,255,0.08)' }}>
-                <Text style={styles.btnText}>转发</Text>
-              </Pressable>
-              <Pressable style={styles.btn} android_ripple={{ color: 'rgba(255,255,255,0.08)' }}>
-                <Text style={styles.btnText}>稍后再看</Text>
-              </Pressable>
-            </View>
-            <View style={styles.infoActionsRow}>
-              {merged.desc ? (
-                <Pressable style={styles.infoActionButton} onPress={() => setInfoVisible(true)}>
-                  <Text style={styles.infoActionText}>简介</Text>
-                </Pressable>
-              ) : null}
-              <Pressable style={styles.infoActionButton} onPress={() => setCommentsVisible(true)}>
-                <Text style={styles.infoActionText}>评论</Text>
-              </Pressable>
-            </View>
-          </View>
+    return (
+      <View style={styles.container}>
+        {playerHtml ? (
+          <WebView
+            ref={ref}
+            source={{ html: playerHtml, baseUrl: 'https://www.bilibili.com' }}
+            style={styles.webview}
+            allowsFullscreenVideo
+            mediaPlaybackRequiresUserAction={false}
+            javaScriptEnabled
+            onMessage={handleWebMessage}
+            nestedScrollEnabled={false}
+            bounces={false}
+            onLoadEnd={onLoadEnd}
+          />
+        ) : (
+          <View style={styles.fallback} />
         )}
       </View>
-      {!isFullscreen && (
-        <ScrollView style={[styles.sidebar, isNarrow && styles.sidebarNarrow]} contentContainerStyle={styles.sidebarContent}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>接下来播放</Text>
-            <Text style={styles.sectionSubtitle}>自动播放</Text>
-          </View>
-          {upNext.map((item) => (
-            <Pressable
-              key={item.bvid}
-              style={styles.videoItem}
-              android_ripple={{ color: 'rgba(255,255,255,0.06)' }}
-              onPress={() => handleSelectUpNext(item)}
-            >
-              <View style={styles.thumbBox}>
-                <Image source={{ uri: item.cover }} style={styles.thumbImage} />
-              </View>
-              <View style={styles.itemInfo}>
-                <Text style={styles.itemTitle} numberOfLines={2}>
-                  {item.title}
-                </Text>
-                <Text style={styles.itemMeta} numberOfLines={1}>
-                  {item.upName}
-                </Text>
-                <Text style={styles.itemMeta}>{formatCount(item.play)} 次观看</Text>
-              </View>
-            </Pressable>
-          ))}
-        </ScrollView>
-      )}
-      <Modal
-        visible={infoVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setInfoVisible(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>简介</Text>
-            {merged.desc ? (
-              <ScrollView style={styles.modalScroll}>
-                <Text style={styles.modalText}>{merged.desc}</Text>
-              </ScrollView>
-            ) : (
-              <Text style={styles.modalText}>暂无简介</Text>
-            )}
-            <Pressable style={styles.modalCloseButton} onPress={() => setInfoVisible(false)}>
-              <Text style={styles.modalCloseText}>关闭</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
-      <Modal
-        visible={commentsVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setCommentsVisible(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>评论</Text>
-            <ScrollView style={styles.modalScroll}>
-              <Text style={styles.modalText}>评论模块暂未接入 B 站 API，后续可以展示真实评论列表。</Text>
-            </ScrollView>
-            <Pressable style={styles.modalCloseButton} onPress={() => setCommentsVisible(false)}>
-              <Text style={styles.modalCloseText}>关闭</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
-    </View>
-  );
-}
+    );
+  }
+);
 
-function formatCount(value: number): string {
-  if (value >= 100000000) return (value / 100000000).toFixed(1).replace(/\.0$/, '') + '亿';
-  if (value >= 10000) return (value / 10000).toFixed(1).replace(/\.0$/, '') + '万';
-  return String(value ?? 0);
-}
+FocusPlayer.displayName = 'FocusPlayer';
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    flexDirection: 'row',
-    backgroundColor: colors.background,
-  },
-  rootNarrow: {
-    flexDirection: 'column',
-  },
-  mainStage: {
-    flex: 0,
-    width: '75%',
-    paddingLeft: 0,
-    paddingRight: 16,
-    paddingTop: 0,
-  },
-  mainStageNarrow: {
-    paddingHorizontal: 0,
-  },
-  mainStageFullscreen: {
-    width: '100%',
-    paddingLeft: 0,
-    paddingRight: 0,
-    paddingTop: 0,
-  },
-  mainStageContent: {
-    paddingBottom: 40,
-  },
-  videoContainer: {
+  container: {
     width: '100%',
     aspectRatio: 16 / 9,
     backgroundColor: '#000',
-    position: 'relative',
-    marginBottom: 16,
-  },
-  videoFallback: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#000',
-  },
-  videoFallbackText: {
-    fontSize: 14,
-    color: '#fff',
-  },
-  coverOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
   },
   webview: {
     flex: 1,
+    backgroundColor: '#000',
   },
-  infoBlock: {
-    width: '100%',
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: '600',
-    color: colors.textPrimary,
-    marginBottom: 10,
-  },
-  metaLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 24,
-  },
-  metaText: {
-    fontSize: 14,
-    color: colors.textSecondary,
-    marginRight: 12,
-  },
-  actionBar: {
-    flexDirection: 'row',
-    marginBottom: 24,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderSoft,
-    paddingBottom: 16,
-    columnGap: 12,
-    rowGap: 12,
-    flexWrap: 'wrap',
-  },
-  btn: {
-    height: 42,
-    paddingHorizontal: 20,
-    borderRadius: 4,
-    backgroundColor: colors.surface,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  btnPrimary: {
-    backgroundColor: colors.textPrimary,
-  },
-  btnText: {
-    fontSize: 14,
-    color: colors.textPrimary,
-    fontWeight: '600',
-  },
-  btnTextPrimary: {
-    color: colors.background,
-  },
-  descText: {
-    fontSize: 14,
-    lineHeight: 20,
-    color: colors.textPrimary,
-  },
-  infoActionsRow: {
-    flexDirection: 'row',
-    columnGap: 12,
-    marginTop: 20,
-  },
-  infoActionButton: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: colors.surface,
-  },
-  infoActionText: {
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  sidebar: {
-    flex: 0,
-    width: '25%',
-    borderLeftWidth: 1,
-    borderLeftColor: colors.borderSoft,
-    backgroundColor: '#050608',
-  },
-  sidebarNarrow: {
-    width: '100%',
-  },
-  sidebarContent: {
-    paddingHorizontal: 24,
-    paddingTop: 16,
-    paddingBottom: 40,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: colors.textPrimary,
-  },
-  sectionSubtitle: {
-    fontSize: 12,
-    color: colors.textSecondary,
-  },
-  videoItem: {
-    flexDirection: 'row',
-    columnGap: 12,
-    marginBottom: 12,
-    paddingVertical: 6,
-    paddingHorizontal: 4,
-    borderRadius: 6,
-  },
-  thumbBox: {
-    width: 120,
-    aspectRatio: 16 / 9,
-    backgroundColor: '#222',
-    borderRadius: 2,
-    overflow: 'hidden',
-  },
-  thumbImage: {
-    width: '100%',
-    height: '100%',
-  },
-  itemInfo: {
+  fallback: {
     flex: 1,
-  },
-  itemTitle: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: colors.textPrimary,
-    marginBottom: 4,
-  },
-  itemMeta: {
-    fontSize: 12,
-    color: colors.textSecondary,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalContent: {
-    width: '60%',
-    maxHeight: '70%',
-    borderRadius: 16,
-    backgroundColor: colors.surface,
-    paddingHorizontal: 20,
-    paddingVertical: 18,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.textPrimary,
-    marginBottom: 12,
-  },
-  modalScroll: {
-    maxHeight: '60%',
-  },
-  modalText: {
-    fontSize: 14,
-    lineHeight: 20,
-    color: colors.textPrimary,
-  },
-  modalCloseButton: {
-    alignSelf: 'flex-end',
-    marginTop: 16,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 999,
-    backgroundColor: colors.textPrimary,
-  },
-  modalCloseText: {
-    fontSize: 14,
-    color: colors.background,
+    backgroundColor: '#000',
   },
 });

@@ -1,0 +1,199 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { View, Text, StyleSheet, useWindowDimensions, ScrollView, Pressable, Image, RefreshControl } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { RootStackParamList } from '../navigation/RootNavigator';
+import { colors } from '../theme/colors';
+import { checkLogin, fetchFollowings, fetchDynamicAll, fetchSpaceVideos, type FollowingItem } from '../api/bilibili';
+import type { VideoCard as VideoCardType } from '../types/video';
+
+export default function FeedScreen() {
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { width, height } = useWindowDimensions();
+  const [selfMid, setSelfMid] = useState<number | null>(null);
+  const [followings, setFollowings] = useState<FollowingItem[]>([]);
+  const [selectedMid, setSelectedMid] = useState<number | null>(null);
+  const [videos, setVideos] = useState<VideoCardType[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const isNarrow = width < 1100;
+  const sidebarWidth = isNarrow ? 260 : 300;
+
+  const loadProfile = useCallback(async () => {
+    try {
+      const nav = await checkLogin();
+      if (nav?.isLogin && nav.mid) setSelfMid(nav.mid);
+    } catch {}
+  }, []);
+
+  const loadFollowings = useCallback(async (mid: number) => {
+    try {
+      const list = await fetchFollowings(mid, 1, 50);
+      setFollowings(list);
+    } catch {}
+  }, []);
+
+  const loadFeedAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { items } = await fetchDynamicAll();
+      setVideos(items);
+    } catch {
+      setVideos([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadFeedOf = useCallback(async (mid: number) => {
+    setLoading(true);
+    try {
+      const items = await fetchSpaceVideos(mid, 1, 30);
+      setVideos(items);
+    } catch {
+      setVideos([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const onSelectAll = useCallback(() => {
+    setSelectedMid(null);
+  }, []);
+
+  const onSelectUser = useCallback((mid: number) => {
+    setSelectedMid(mid);
+  }, []);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      if (selectedMid) await loadFeedOf(selectedMid);
+      else await loadFeedAll();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [selectedMid, loadFeedAll, loadFeedOf]);
+
+  useEffect(() => {
+    loadProfile();
+  }, [loadProfile]);
+
+  useEffect(() => {
+    if (selfMid) loadFollowings(selfMid);
+  }, [selfMid, loadFollowings]);
+
+  useEffect(() => {
+    if (selectedMid) loadFeedOf(selectedMid);
+    else loadFeedAll();
+  }, [selectedMid, loadFeedAll, loadFeedOf]);
+
+  const handlePressVideo = useCallback((video: VideoCardType) => {
+    navigation.navigate('VideoDetail', { video });
+  }, [navigation]);
+
+  const sidebarItems = useMemo(() => {
+    return [{ mid: 0, uname: '全部动态', face: '' } as FollowingItem, ...followings];
+  }, [followings]);
+
+  return (
+    <View style={styles.root}>
+      <View style={[styles.sidebar, { width: sidebarWidth }]}>        
+        <ScrollView style={styles.sidebarScroll} contentContainerStyle={styles.sidebarContent}>
+          {sidebarItems.map((u, idx) => {
+            const isAll = idx === 0;
+            const active = isAll ? selectedMid === null : selectedMid === u.mid;
+            return (
+              <Pressable
+                key={isAll ? 'all' : String(u.mid)}
+                style={[styles.item, active && styles.itemActive, isAll && styles.itemAll]}
+                onPress={() => (isAll ? onSelectAll() : onSelectUser(u.mid))}
+              >
+                <View style={[styles.avatarBox, isAll && styles.iconBox]}>
+                  {isAll ? (
+                    <Text style={styles.iconText}>全</Text>
+                  ) : (
+                    <Image source={{ uri: u.face }} style={styles.avatar} />
+                  )}
+                </View>
+                <Text style={styles.itemText} numberOfLines={1}>{u.uname}</Text>
+                <View style={styles.trailing} />
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      <ScrollView
+        style={styles.content}
+        contentContainerStyle={styles.contentInner}
+        refreshControl={<RefreshControl refreshing={refreshing || loading} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />}
+      >
+        <View style={styles.videoGrid}>
+          {videos.map((item) => (
+            <Pressable key={item.bvid} style={styles.card} onPress={() => handlePressVideo(item)}>
+              <View style={styles.thumbBox}>
+                <Image source={{ uri: item.cover }} style={styles.thumbImg} />
+                <View style={styles.durationPill}><Text style={styles.durationText}>{formatDuration(item.duration)}</Text></View>
+              </View>
+              <View style={styles.cardInfo}>
+                <View style={styles.upAvatar} />
+                <View style={styles.details}>
+                  <Text style={styles.title} numberOfLines={2}>{item.title}</Text>
+                  <View style={styles.metaRow}>
+                    <Text style={styles.meta} numberOfLines={1}>{item.upName}</Text>
+                  </View>
+                </View>
+              </View>
+            </Pressable>
+          ))}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+function formatDuration(totalSeconds: number): string {
+  if (!totalSeconds || totalSeconds <= 0) return '00:00';
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const mm = String(minutes).padStart(2, '0');
+  const ss = String(seconds).padStart(2, '0');
+  if (hours > 0) {
+    const hh = String(hours).padStart(2, '0');
+    return `${hh}:${mm}:${ss}`;
+  }
+  return `${mm}:${ss}`;
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, flexDirection: 'row', backgroundColor: colors.background },
+  sidebar: { height: '100%', borderRightWidth: 1, borderRightColor: colors.borderSoft, backgroundColor: colors.surface },
+  sidebarScroll: { flex: 1 },
+  sidebarContent: { paddingVertical: 12 },
+  item: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, height: 56, marginBottom: 6, borderRadius: 10 },
+  itemActive: { backgroundColor: colors.surfaceMuted },
+  itemAll: { marginBottom: 10 },
+  avatarBox: { width: 40, height: 40, marginRight: 12, borderRadius: 20, overflow: 'hidden', backgroundColor: colors.surfaceMuted, alignItems: 'center', justifyContent: 'center' },
+  iconBox: { backgroundColor: '#FF6C9F' },
+  iconText: { color: '#fff', fontWeight: '700' },
+  avatar: { width: '100%', height: '100%' },
+  itemText: { color: colors.textPrimary, fontSize: 14, flex: 1 },
+  trailing: { width: 16 },
+  content: { flex: 1 },
+  contentInner: { padding: 16 },
+  videoGrid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 20, columnGap: 16 },
+  card: { width: '31%' },
+  thumbBox: { width: '100%', aspectRatio: 16/9, borderRadius: 14, overflow: 'hidden', backgroundColor: '#222', borderWidth: 1, borderColor: colors.borderSoft },
+  thumbImg: { width: '100%', height: '100%' },
+  durationPill: { position: 'absolute', right: 8, bottom: 8, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: 'rgba(0,0,0,0.7)' },
+  durationText: { fontSize: 11, color: '#fff' },
+  cardInfo: { flexDirection: 'row', marginTop: 8, columnGap: 10 },
+  upAvatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.surfaceMuted },
+  details: { flex: 1 },
+  title: { color: colors.textPrimary, fontSize: 15, lineHeight: 18, fontWeight: '500' },
+  metaRow: { flexDirection: 'row', alignItems: 'center', marginTop: 4 },
+  meta: { color: colors.textSecondary, fontSize: 12 },
+});

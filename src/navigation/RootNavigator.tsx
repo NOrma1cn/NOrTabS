@@ -7,12 +7,14 @@ import { colors } from '../theme/colors';
 import HomeScreen from '../screens/HomeScreen';
 import SearchScreen from '../screens/SearchScreen';
 import LoginScreen from '../screens/LoginScreen';
-import VideoDetailScreen from '../screens/VideoDetailScreen';
+import { VideoDetailScreen } from '../screens/VideoDetail';
+import DevScreen from '../screens/DevScreen';
 
 export type RootStackParamList = {
   Home: undefined;
   Search: undefined;
   Account: undefined;
+  Dev: undefined;
   VideoDetail: { video: VideoCard };
 };
 
@@ -44,6 +46,7 @@ export default function RootNavigator() {
         <RootStack.Screen name="Home" component={HomeScreen} />
         <RootStack.Screen name="Search" component={SearchScreen} />
         <RootStack.Screen name="Account" component={LoginScreen} />
+        <RootStack.Screen name="Dev" component={DevScreen} />
         <RootStack.Screen name="VideoDetail" component={VideoDetailScreen} />
       </RootStack.Navigator>
     </NavigationContainer>

@@ -13,9 +13,15 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/RootNavigator';
-import { fetchPopularVideos } from '../api/bilibili';
+import { fetchPopularVideos, checkLogin } from '../api/bilibili';
 import { VideoCard as VideoCardType } from '../types/video';
 import { colors } from '../theme/colors';
+import { FloatingSidebar, type FloatingTarget } from '../components/FloatingSidebar';
+import SearchScreen from './SearchScreen';
+import LoginScreen from './LoginScreen';
+import AccountHome from './AccountHome';
+import DevScreen from './DevScreen';
+import UserRouter from './user/UserRouter';
 
 type Navigation = NativeStackNavigationProp<RootStackParamList>;
 
@@ -27,6 +33,10 @@ export default function HomeScreen() {
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [activeTag, setActiveTag] = useState<string>('全部');
+  const [pane, setPane] = useState<FloatingTarget>('home');
+  const [loggedIn, setLoggedIn] = useState(false);
+  const [guestMode, setGuestMode] = useState(false);
+  const [loginHold, setLoginHold] = useState(false);
   const { width } = useWindowDimensions();
 
   const isNarrow = width < 900;
@@ -54,7 +64,48 @@ export default function HomeScreen() {
   useEffect(() => {
     ensureLandscape();
     load();
+    (async () => {
+      try {
+        const nav = await checkLogin();
+        setLoggedIn(!!nav.isLogin);
+      } catch {}
+    })();
   }, [ensureLandscape, load]);
+
+  useEffect(() => {
+    const sub = (require('react-native') as typeof import('react-native')).DeviceEventEmitter.addListener(
+      'app/guestMode',
+      (e: any) => setGuestMode(!!e?.enabled)
+    );
+    const sub2 = (require('react-native') as typeof import('react-native')).DeviceEventEmitter.addListener(
+      'app/forceLoginState',
+      (e: any) => setLoggedIn(!!e?.isLogin)
+    );
+    const sub3 = (require('react-native') as typeof import('react-native')).DeviceEventEmitter.addListener(
+      'app/loginHold',
+      (e: any) => setLoginHold(!!e?.enabled)
+    );
+    return () => {
+      sub.remove();
+      sub2.remove();
+      sub3.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    let timer: any;
+    if (pane === 'account') {
+      timer = setInterval(async () => {
+        try {
+          const nav = await checkLogin();
+          if (!loginHold) setLoggedIn(!!nav?.isLogin);
+        } catch {}
+      }, 2000);
+    }
+    return () => {
+      if (timer) clearInterval(timer);
+    };
+  }, [pane, loginHold]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -74,88 +125,80 @@ export default function HomeScreen() {
     navigation.navigate('VideoDetail', { video });
   };
 
+  const effectiveLoggedIn = loggedIn && !guestMode && !loginHold;
+
   return (
     <View style={[styles.root, isNarrow && styles.rootNarrow]}>
-      <View style={styles.sidebar}>
-        <Pressable
-          style={[styles.navItem, styles.navItemActive]}
-          onPress={() => navigation.navigate('Home')}
-        />
-        <Pressable
-          style={styles.navItem}
-          onPress={() => navigation.navigate('Search')}
-        />
-        <View style={styles.navItem} />
-        <View style={styles.navItemSpacer} />
-        <Pressable
-          style={styles.navItem}
-          onPress={() => navigation.navigate('Account')}
-        />
-      </View>
+      <FloatingSidebar activeTarget={effectiveLoggedIn ? pane : 'home'} loggedIn={effectiveLoggedIn} theme="dark" onNavigate={(t) => setPane(t)} />
       <View style={styles.mainContainer}>
-        <ScrollView
-          style={styles.scroll}
-          contentContainerStyle={styles.scrollContent}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing || loading}
-              onRefresh={onRefresh}
-              tintColor={colors.accent}
-              colors={[colors.accent]}
-            />
-          }
-        >
-          <View style={styles.contentColumn}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.tagsRow}
-              contentContainerStyle={styles.tagsContent}
-            >
-              {TAGS.map((tag) => (
-                <Pressable
-                  key={tag}
-                  style={[styles.tag, activeTag === tag && styles.tagActive]}
-                  onPress={() => setActiveTag(tag)}
-                >
-                  <Text style={[styles.tagText, activeTag === tag && styles.tagTextActive]}>{tag}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
+        {pane === 'home' && (
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={styles.scrollContent}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing || loading}
+                onRefresh={onRefresh}
+                tintColor={colors.accent}
+                colors={[colors.accent]}
+              />
+            }
+          >
+            <View style={styles.contentColumn}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.tagsRow}
+                contentContainerStyle={styles.tagsContent}
+              >
+                {TAGS.map((tag) => (
+                  <Pressable
+                    key={tag}
+                    style={[styles.tag, activeTag === tag && styles.tagActive]}
+                    onPress={() => setActiveTag(tag)}
+                  >
+                    <Text style={[styles.tagText, activeTag === tag && styles.tagTextActive]}>{tag}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
 
-            <View style={styles.videoGrid}>
-              {filteredVideos.map((item) => (
-                <Pressable
-                  key={item.bvid}
-                  style={styles.card}
-                  onPress={() => handlePressVideo(item)}
-                >
-                  <View style={styles.thumbnailBox}>
-                    <Image source={{ uri: item.cover }} style={styles.thumbnailImg} />
-                    <View style={styles.durationPill}>
-                      <Text style={styles.durationText}>{formatDuration(item.duration)}</Text>
-                    </View>
-                  </View>
-                  <View style={styles.cardInfo}>
-                    <View style={styles.avatar} />
-                    <View style={styles.details}>
-                      <Text style={styles.title} numberOfLines={2}>
-                        {item.title}
-                      </Text>
-                      <View style={styles.metaRow}>
-                        <Text style={styles.metaText} numberOfLines={1}>
-                          {item.upName}
-                        </Text>
-                        <View style={styles.metaDot} />
-                        <Text style={styles.metaText}>{formatCount(item.play)}播放</Text>
+              <View style={styles.videoGrid}>
+                {filteredVideos.map((item) => (
+                  <Pressable
+                    key={item.bvid}
+                    style={styles.card}
+                    onPress={() => handlePressVideo(item)}
+                  >
+                    <View style={styles.thumbnailBox}>
+                      <Image source={{ uri: item.cover }} style={styles.thumbnailImg} />
+                      <View style={styles.durationPill}>
+                        <Text style={styles.durationText}>{formatDuration(item.duration)}</Text>
                       </View>
                     </View>
-                  </View>
-                </Pressable>
-              ))}
+                    <View style={styles.cardInfo}>
+                      <View style={styles.avatar} />
+                      <View style={styles.details}>
+                        <Text style={styles.title} numberOfLines={2}>
+                          {item.title}
+                        </Text>
+                        <View style={styles.metaRow}>
+                          <Text style={styles.metaText} numberOfLines={1}>
+                            {item.upName}
+                          </Text>
+                          <View style={styles.metaDot} />
+                          <Text style={styles.metaText}>{formatCount(item.play)}播放</Text>
+                        </View>
+                      </View>
+                    </View>
+                  </Pressable>
+                ))}
+              </View>
             </View>
-          </View>
-        </ScrollView>
+          </ScrollView>
+        )}
+        {pane === 'search' && <SearchScreen />}
+        {pane === 'dev' && <DevScreen />}
+        {pane === 'account' && (effectiveLoggedIn ? <UserRouter /> : <LoginScreen />)}
       </View>
     </View>
   );
@@ -191,31 +234,17 @@ const styles = StyleSheet.create({
     flexDirection: 'column',
   },
   sidebar: {
-    width: 80,
-    marginVertical: '2%',
-    marginLeft: 16,
-    marginRight: 16,
-    backgroundColor: 'rgba(17,19,24,0.85)',
-    borderRadius: 40,
-    borderWidth: 1,
-    borderColor: colors.borderSoft,
-    alignItems: 'center',
-    paddingVertical: 30,
+    width: 0,
   },
   navItem: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    marginBottom: 24,
-    backgroundColor: colors.surfaceMuted,
-    opacity: 0.6,
+    width: 0,
+    height: 0,
   },
   navItemActive: {
-    backgroundColor: colors.surface,
-    opacity: 1,
+    
   },
   navItemSpacer: {
-    flex: 1,
+    
   },
   mainContainer: {
     flex: 1,
