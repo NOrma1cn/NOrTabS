@@ -479,12 +479,36 @@ export async function postReply(options: {
 }
 
 // 历史记录（需登录）
-export async function fetchHistory(pn = 1, ps = 20) {
-  const json = await request<any>('/x/v2/history', { pn, ps });
-  if (json.code !== 0) {
-    throw new Error(json.message || 'Failed to load history');
+export async function fetchHistory(pn = 1, ps = 20, debug: boolean = false) {
+  try {
+    const json = await request<any>('/x/v2/history', { pn, ps, type: 'archive' });
+    try { if (debug) console.log('[fetchHistory v2]', { pn, ps, code: json?.code, msg: json?.message, count: json?.data?.list?.length }); } catch {}
+    if (json.code === 0) {
+      return json.data?.list ?? [];
+    }
+  } catch (e) {
+    try { if (debug) console.log('[fetchHistory v2] error', e); } catch {}
   }
-  return json.data?.list ?? [];
+  // Fallback: web cursor API for first page only
+  if (pn === 1) {
+    try {
+      const web = await request<any>('/x/web-interface/history/cursor', { business: 'archive', ps, max: 0, view_at: 0 });
+      try { if (debug) console.log('[fetchHistory web-cursor]', { ps, code: web?.code, msg: web?.message, count: web?.data?.list?.length }); } catch {}
+      if (web?.code === 0) return web?.data?.list ?? [];
+    } catch (e2) {
+      try { if (debug) console.log('[fetchHistory web-cursor] error', e2); } catch {}
+    }
+    // second fallback: some docs use `type=archive`
+    try {
+      const web2 = await request<any>('/x/web-interface/history/cursor', { type: 'archive', ps, max: 0, view_at: 0 });
+      try { if (debug) console.log('[fetchHistory web-cursor type]', { ps, code: web2?.code, msg: web2?.message, count: web2?.data?.list?.length }); } catch {}
+      if (web2?.code === 0) return web2?.data?.list ?? [];
+    } catch (e3) {
+      try { if (debug) console.log('[fetchHistory web-cursor type] error', e3); } catch {}
+    }
+  }
+  // Return empty if all attempts fail
+  return [];
 }
 
 // 清空历史（需登录 + csrf）
@@ -647,17 +671,69 @@ export interface FollowingItem {
 export async function fetchFollowings(vmid: number, pn = 1, ps = 50): Promise<FollowingItem[]> {
   if (!vmid) return [];
   const json = await request<any>('/x/relation/followings', { vmid, pn, ps, order: 'desc' });
-  if (json.code !== 0) return [];
+  try { console.log('[fetchFollowings] code', json?.code, 'count', json?.data?.list?.length); } catch {}
+  if (json.code !== 0) {
+    try { console.log('[fetchFollowings] code!=0', json?.message); } catch {}
+    return [];
+  }
   const list = json.data?.list || [];
+  try { console.log('[fetchFollowings] list length', list.length); } catch {}
   return list.map((it: any) => ({ mid: it.mid, uname: it.uname, face: normalizePic(it.face), sign: it.sign }));
 }
 
 // 用户稿件列表（按时间）：/x/space/arc/search?mid=&pn=&ps=&order=pubdate
 export async function fetchSpaceVideos(mid: number, pn = 1, ps = 30): Promise<VideoCard[]> {
   if (!mid) return [];
-  const json = await request<any>('/x/space/arc/search', { mid, pn, ps, order: 'pubdate' });
-  if (json.code !== 0) return [];
+  // 某些环境下需要 space.bilibili.com 作为 Referer 才会返回数据
+  const url = new URL(BASE_URL + '/x/space/arc/search');
+  url.searchParams.set('mid', String(mid));
+  url.searchParams.set('pn', String(pn));
+  url.searchParams.set('ps', String(ps));
+  url.searchParams.set('order', 'pubdate');
+  try {
+    console.log('[fetchSpaceVideos] request', { mid, pn, ps, href: url.toString() });
+  } catch {}
+  const res = await fetch(url.toString(), {
+    credentials: 'include',
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Linux; Android 13; Tablet) ExpoBilibiliPad/1.0',
+      'Referer': `https://space.bilibili.com/${mid}`,
+    },
+  });
+  try {
+    console.log('[fetchSpaceVideos] response', { ok: res.ok, status: res.status });
+  } catch {}
+  if (!res.ok) {
+    try { console.log('[fetchSpaceVideos] not ok, status', res.status); } catch {}
+    try {
+      const fb = await fetchDynamicSpace(mid);
+      try { console.log('[fetchSpaceVideos] fallback(space feed) size', fb.items.length); } catch {}
+      return fb.items;
+    } catch {
+      return [];
+    }
+  }
+  const json = await res.json();
+  try { console.log('[fetchSpaceVideos] json.code', json?.code, 'count', json?.data?.list?.vlist?.length); } catch {}
+  if (json.code !== 0) {
+    try { console.log('[fetchSpaceVideos] code!=0', json?.message); } catch {}
+    try {
+      const fb = await fetchDynamicSpace(mid);
+      try { console.log('[fetchSpaceVideos] fallback(space feed) size', fb.items.length); } catch {}
+      return fb.items;
+    } catch {
+      return [];
+    }
+  }
   const vlist: any[] = json.data?.list?.vlist || [];
+  try { console.log('[fetchSpaceVideos] vlist length', vlist.length); } catch {}
+  if (!vlist.length) {
+    try {
+      const fb = await fetchDynamicSpace(mid);
+      try { console.log('[fetchSpaceVideos] fallback(space feed) size (empty vlist)', fb.items.length); } catch {}
+      return fb.items;
+    } catch {}
+  }
   return vlist.map((v) => ({
     aid: v.aid || 0,
     bvid: v.bvid,
@@ -676,6 +752,38 @@ export async function fetchDynamicAll(offset?: string): Promise<{ items: VideoCa
   const json = await request<any>('/x/polymer/web-dynamic/v1/feed/all', {
     timezone_offset: new Date().getTimezoneOffset() * -1,
     offset,
+  });
+  if (json.code !== 0) return { items: [], nextOffset: undefined };
+  const items: any[] = json.data?.items || [];
+  const videos: VideoCard[] = [];
+  for (const it of items) {
+    const major = it?.modules?.module_dynamic?.major;
+    const author = it?.modules?.module_author;
+    const archive = major?.archive; // 视频
+    if (archive && archive.bvid) {
+      videos.push({
+        aid: 0,
+        bvid: archive.bvid,
+        title: archive.title || '',
+        cover: normalizePic(archive.cover || archive.pic || ''),
+        upName: author?.name || '',
+        play: 0,
+        danmaku: 0,
+        duration: Number(archive?.duration) || 0,
+        tag: '',
+      });
+    }
+  }
+  const nextOffset = json.data?.offset || undefined;
+  return { items: videos, nextOffset };
+}
+
+// 指定 UP 的动态空间（兜底）：/x/polymer/web-dynamic/v1/feed/space
+export async function fetchDynamicSpace(hostMid: number, offset?: string): Promise<{ items: VideoCard[]; nextOffset?: string }> {
+  const json = await request<any>('/x/polymer/web-dynamic/v1/feed/space', {
+    timezone_offset: new Date().getTimezoneOffset() * -1,
+    offset,
+    host_mid: hostMid,
   });
   if (json.code !== 0) return { items: [], nextOffset: undefined };
   const items: any[] = json.data?.items || [];
@@ -758,4 +866,90 @@ export async function logout(csrf: string): Promise<boolean> {
     if (r3 && (r3.code === 0 || r3.status === true)) return true;
   } catch {}
   return false;
+}
+
+// ===================== 收藏夹 / 稍后再看 =====================
+export interface FavFolderItem {
+  id: number;
+  fid?: number;
+  mid?: number;
+  title: string;
+  media_count?: number;
+  cover?: string;
+  attr?: number;
+  fav_state?: number;
+}
+
+interface FavFolderListResp {
+  code: number;
+  message?: string;
+  data?: { list?: any[] } | any[];
+}
+
+export async function fetchFavFolders(upMid: number): Promise<FavFolderItem[]> {
+  if (!upMid) return [];
+  const json = await request<FavFolderListResp>('/x/v3/fav/folder/created/list-all', { up_mid: upMid });
+  if ((json as any)?.code !== 0) return [];
+  const list = (json as any)?.data?.list ?? (Array.isArray((json as any)?.data) ? (json as any)?.data : []);
+  return (list || []).map((it: any) => ({
+    id: Number(it?.id ?? it?.media_id ?? it?.fid ?? 0),
+    fid: Number(it?.fid ?? it?.id ?? 0),
+    mid: Number(it?.mid ?? 0),
+    title: String(it?.title ?? it?.name ?? ''),
+    media_count: Number(it?.media_count ?? it?.count ?? 0),
+    cover: normalizePic(String(it?.cover || it?.cover_url || '')),
+    attr: Number(it?.attr ?? 0),
+    fav_state: Number(it?.fav_state ?? 0),
+  })).filter((x: FavFolderItem) => x.id > 0);
+}
+
+interface FavResourceListResp {
+  code: number;
+  message?: string;
+  data?: { medias?: any[] } | { list?: any[] } | any;
+}
+
+export async function fetchFavResources(mediaId: number, pn = 1, ps = 20): Promise<VideoCard[]> {
+  if (!mediaId) return [];
+  const json = await request<FavResourceListResp>('/x/v3/fav/resource/list', { media_id: mediaId, pn, ps, order: 'mtime', platform: 'web' });
+  if ((json as any)?.code !== 0) return [];
+  const arr = (json as any)?.data?.medias ?? (json as any)?.data?.list ?? [];
+  const list: any[] = Array.isArray(arr) ? arr : [];
+  return list
+    .filter((it) => it && (it.bvid || it.id))
+    .map((it) => ({
+      aid: Number(it?.id || it?.aid || 0),
+      bvid: String(it?.bvid || ''),
+      title: String(it?.title || ''),
+      cover: normalizePic(String(it?.cover || it?.pic || '')),
+      upName: String(it?.upper?.name || it?.upper?.uname || it?.uname || ''),
+      play: Number(it?.cnt_info?.play ?? it?.stat?.view ?? 0),
+      danmaku: Number(it?.cnt_info?.danmaku ?? it?.stat?.danmaku ?? 0),
+      duration: Number(it?.duration ?? 0),
+      tag: '',
+    }));
+}
+
+interface ToViewResp {
+  code: number;
+  message?: string;
+  data?: { list?: any[] } | any;
+}
+
+export async function fetchToViewList(): Promise<VideoCard[]> {
+  const json = await request<ToViewResp>('/x/v2/history/toview', { ts: Date.now() });
+  if ((json as any)?.code !== 0) return [];
+  const arr = (json as any)?.data?.list ?? [];
+  const list: any[] = Array.isArray(arr) ? arr : [];
+  return list.map((it) => ({
+    aid: Number(it?.aid || 0),
+    bvid: String(it?.bvid || ''),
+    title: String(it?.title || it?.name || ''),
+    cover: normalizePic(String(it?.pic || it?.cover || '')),
+    upName: String(it?.owner?.name || it?.author || ''),
+    play: Number(it?.stat?.view ?? it?.play ?? 0),
+    danmaku: Number(it?.stat?.danmaku ?? 0),
+    duration: Number(it?.duration ?? 0),
+    tag: '',
+  }));
 }

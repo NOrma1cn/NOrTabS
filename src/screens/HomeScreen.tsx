@@ -21,7 +21,9 @@ import SearchScreen from './SearchScreen';
 import LoginScreen from './LoginScreen';
 import AccountHome from './AccountHome';
 import DevScreen from './DevScreen';
-import UserRouter from './user/UserRouter';
+import FeedScreen from './user/FeedScreen';
+import FavoritesScreen from './FavoritesScreen';
+import HistoryScreen from './HistoryScreen';
 
 type Navigation = NativeStackNavigationProp<RootStackParamList>;
 
@@ -130,7 +132,7 @@ export default function HomeScreen() {
   return (
     <View style={[styles.root, isNarrow && styles.rootNarrow]}>
       <FloatingSidebar activeTarget={effectiveLoggedIn ? pane : 'home'} loggedIn={effectiveLoggedIn} theme="dark" onNavigate={(t) => setPane(t)} />
-      <View style={styles.mainContainer}>
+      <View style={[styles.mainContainer, pane === 'account' && styles.mainContainerTight]}>
         {pane === 'home' && (
           <ScrollView
             style={styles.scroll}
@@ -198,7 +200,10 @@ export default function HomeScreen() {
         )}
         {pane === 'search' && <SearchScreen />}
         {pane === 'dev' && <DevScreen />}
-        {pane === 'account' && (effectiveLoggedIn ? <UserRouter /> : <LoginScreen />)}
+        {pane === 'account' && (effectiveLoggedIn ? <FeedScreen /> : <LoginScreen />)}
+        {pane === 'favorites' && (effectiveLoggedIn ? <FavoritesScreen /> : <LoginScreen />)}
+        {pane === 'history' && (effectiveLoggedIn ? <HistoryScreen /> : <LoginScreen />)}
+        {pane === 'settings' && (effectiveLoggedIn ? <AccountHome /> : <LoginScreen />)}
       </View>
     </View>
   );
@@ -250,6 +255,9 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: '2%',
     paddingRight: 24,
+  },
+  mainContainerTight: {
+    paddingVertical: 0,
   },
   contentColumn: {
     alignSelf: 'flex-end',

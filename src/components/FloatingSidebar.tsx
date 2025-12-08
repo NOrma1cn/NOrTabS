@@ -3,7 +3,7 @@ import { View, StyleSheet, Pressable, Image } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors } from '../theme/colors';
 
-export type FloatingTarget = 'home' | 'search' | 'dev' | 'account' | 'history' | 'settings';
+export type FloatingTarget = 'home' | 'search' | 'dev' | 'account' | 'favorites' | 'history' | 'settings';
 
 interface FloatingSidebarProps {
   onNavigate: (target: FloatingTarget) => void;
@@ -17,17 +17,14 @@ export const FloatingSidebar: React.FC<FloatingSidebarProps> = ({ onNavigate, ac
 
   const isDark = theme === 'dark';
   const inactiveIcon = isDark ? '#AAAAAA' : '#757575';
-  const activeAvatar = activeTarget === 'account';
+  const userTargets: FloatingTarget[] = ['account', 'favorites', 'history', 'settings'];
+  const activeAvatar = userMode || userTargets.includes(activeTarget);
 
   useEffect(() => {
     if (!loggedIn) {
       setUserMode(false);
-      return;
     }
-    if (activeTarget === 'account') {
-      setUserMode(true);
-    }
-  }, [loggedIn, activeTarget]);
+  }, [loggedIn]);
 
   const MenuButton: React.FC<{
     icon: string;
@@ -53,16 +50,16 @@ export const FloatingSidebar: React.FC<FloatingSidebarProps> = ({ onNavigate, ac
         {!userMode ? (
           <View style={styles.menuGroup}>
             <MenuButton icon="home-variant" active={activeTarget === 'home'} onPress={() => { setUserMode(false); onNavigate('home'); }} />
-            <MenuButton icon="television-classic" onPress={() => onNavigate('search')} />
-            <MenuButton icon="gamepad-variant" onPress={() => onNavigate('dev')} />
+            <MenuButton icon="television-classic" onPress={() => { setUserMode(false); onNavigate('search'); }} />
+            <MenuButton icon="gamepad-variant" onPress={() => { setUserMode(false); onNavigate('dev'); }} />
             <MenuButton icon="weather-windy" onPress={() => { setUserMode(false); onNavigate('home'); }} />
           </View>
         ) : (
           <View style={styles.menuGroup}>
-            <MenuButton icon="account-circle-outline" active={activeTarget === 'account'} disabled={!loggedIn} onPress={() => { if (loggedIn) onNavigate('account'); }} />
-            <MenuButton icon="star-outline" disabled={!loggedIn} onPress={() => { if (loggedIn) onNavigate('account'); }} />
-            <MenuButton icon="history" active={activeTarget === 'history'} disabled={!loggedIn} onPress={() => { if (loggedIn) onNavigate('history'); }} />
-            <MenuButton icon="cog" active={activeTarget === 'settings'} disabled={!loggedIn} onPress={() => { if (loggedIn) onNavigate('settings'); }} />
+            <MenuButton icon="account-circle-outline" active={activeTarget === 'account'} disabled={!loggedIn} onPress={() => { if (loggedIn) { setUserMode(true); onNavigate('account'); } }} />
+            <MenuButton icon="star-outline" active={activeTarget === 'favorites'} disabled={!loggedIn} onPress={() => { if (loggedIn) { setUserMode(true); onNavigate('favorites'); } }} />
+            <MenuButton icon="history" active={activeTarget === 'history'} disabled={!loggedIn} onPress={() => { if (loggedIn) { setUserMode(true); onNavigate('history'); } }} />
+            <MenuButton icon="cog" active={activeTarget === 'settings'} disabled={!loggedIn} onPress={() => { if (loggedIn) { setUserMode(true); onNavigate('settings'); } }} />
           </View>
         )}
       </View>
@@ -71,21 +68,20 @@ export const FloatingSidebar: React.FC<FloatingSidebarProps> = ({ onNavigate, ac
         <Pressable
           onPress={() => {
             if (!loggedIn) {
-              setUserMode((m) => !m);
-              if (!userMode) {
-                onNavigate('account');
-              } else {
-                onNavigate('home');
-              }
+              // 未登录：按头像仅切换 dock 视觉与路由（登录页）
+              setUserMode((m) => {
+                const next = !m;
+                onNavigate(next ? 'account' : 'home');
+                return next;
+              });
               return;
             }
-            if (activeAvatar) {
-              setUserMode(false);
-              onNavigate('home');
-            } else {
-              setUserMode(true);
-              onNavigate('account');
-            }
+            // 已登录：头像点击作为 dock 开关
+            setUserMode((m) => {
+              const next = !m;
+              onNavigate(next ? 'account' : 'home');
+              return next;
+            });
           }}
         >
           <View style={[styles.avatarWrap, activeAvatar && styles.avatarWrapActive]}>

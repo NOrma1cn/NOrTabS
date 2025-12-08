@@ -37,7 +37,9 @@ export default function FeedScreen() {
   const loadFeedAll = useCallback(async () => {
     setLoading(true);
     try {
+      try { console.log('[FeedScreen] loadFeedAll'); } catch {}
       const { items } = await fetchDynamicAll();
+      try { console.log('[FeedScreen] loadFeedAll result count', items?.length); } catch {}
       setVideos(items);
     } catch {
       setVideos([]);
@@ -49,7 +51,9 @@ export default function FeedScreen() {
   const loadFeedOf = useCallback(async (mid: number) => {
     setLoading(true);
     try {
+      try { console.log('[FeedScreen] loadFeedOf mid', mid); } catch {}
       const items = await fetchSpaceVideos(mid, 1, 30);
+      try { console.log('[FeedScreen] loadFeedOf result count', items?.length); } catch {}
       setVideos(items);
     } catch {
       setVideos([]);
@@ -59,10 +63,12 @@ export default function FeedScreen() {
   }, []);
 
   const onSelectAll = useCallback(() => {
+    try { console.log('[FeedScreen] select ALL'); } catch {}
     setSelectedMid(null);
   }, []);
 
   const onSelectUser = useCallback((mid: number) => {
+    try { console.log('[FeedScreen] select user mid', mid); } catch {}
     setSelectedMid(mid);
   }, []);
 
@@ -81,10 +87,14 @@ export default function FeedScreen() {
   }, [loadProfile]);
 
   useEffect(() => {
-    if (selfMid) loadFollowings(selfMid);
+    if (selfMid) {
+      try { console.log('[FeedScreen] selfMid', selfMid); } catch {}
+      loadFollowings(selfMid);
+    }
   }, [selfMid, loadFollowings]);
 
   useEffect(() => {
+    try { console.log('[FeedScreen] effect selectedMid', selectedMid); } catch {}
     if (selectedMid) loadFeedOf(selectedMid);
     else loadFeedAll();
   }, [selectedMid, loadFeedAll, loadFeedOf]);
@@ -94,6 +104,7 @@ export default function FeedScreen() {
   }, [navigation]);
 
   const sidebarItems = useMemo(() => {
+    try { console.log('[FeedScreen] followings length', followings?.length); } catch {}
     return [{ mid: 0, uname: '全部动态', face: '' } as FollowingItem, ...followings];
   }, [followings]);
 
@@ -170,10 +181,10 @@ function formatDuration(totalSeconds: number): string {
 
 const styles = StyleSheet.create({
   root: { flex: 1, flexDirection: 'row', backgroundColor: colors.background },
-  sidebar: { height: '100%', borderRightWidth: 1, borderRightColor: colors.borderSoft, backgroundColor: colors.surface },
+  sidebar: { height: '90%', alignSelf: 'center', borderRadius: 20, overflow: 'hidden', borderWidth: 1, borderColor: colors.borderSoft, backgroundColor: colors.surface },
   sidebarScroll: { flex: 1 },
   sidebarContent: { paddingVertical: 12 },
-  item: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, height: 56, marginBottom: 6, borderRadius: 10 },
+  item: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, height: 56, marginBottom: 6, borderRadius: 12 },
   itemActive: { backgroundColor: colors.surfaceMuted },
   itemAll: { marginBottom: 10 },
   avatarBox: { width: 40, height: 40, marginRight: 12, borderRadius: 20, overflow: 'hidden', backgroundColor: colors.surfaceMuted, alignItems: 'center', justifyContent: 'center' },
