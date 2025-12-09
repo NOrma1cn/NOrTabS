@@ -68,20 +68,16 @@ export const FloatingSidebar: React.FC<FloatingSidebarProps> = ({ onNavigate, ac
         <Pressable
           onPress={() => {
             if (!loggedIn) {
-              // 未登录：按头像仅切换 dock 视觉与路由（登录页）
-              setUserMode((m) => {
-                const next = !m;
-                onNavigate(next ? 'account' : 'home');
-                return next;
-              });
+              // 未登录：切换 dock 并路由到登录/首页
+              const next = !userMode;
+              setUserMode(next);
+              onNavigate(next ? 'account' : 'home');
               return;
             }
-            // 已登录：头像点击作为 dock 开关
-            setUserMode((m) => {
-              const next = !m;
-              onNavigate(next ? 'account' : 'home');
-              return next;
-            });
+            // 已登录：头像作为 dock 开关
+            const next = !userMode;
+            setUserMode(next);
+            onNavigate(next ? 'account' : 'home');
           }}
         >
           <View style={[styles.avatarWrap, activeAvatar && styles.avatarWrapActive]}>

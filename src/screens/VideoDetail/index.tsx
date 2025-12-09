@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
-import { View, Text, StyleSheet, useWindowDimensions, Animated, Alert } from 'react-native';
+import { View, Text, StyleSheet, useWindowDimensions, Animated, Alert, Pressable, Easing } from 'react-native';
 import { useRoute, useNavigation, RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { WebView } from 'react-native-webview';
@@ -7,7 +7,6 @@ import { colors } from '../../theme/colors';
 import type { RootStackParamList } from '../../navigation/RootNavigator';
 import {
   fetchVideoDetail,
-  fetchPopularVideos,
   fetchVideoPlayUrl,
   fetchVideoPlayUrlDetail,
   fetchDanmakuXml,
@@ -15,6 +14,7 @@ import {
   fetchUpStats,
   checkLogin,
 } from '../../api/bilibili';
+import { fetchVideoPlayDash, fetchVideoRelated } from '../../api/bilibili';
 import type { VideoCard } from '../../types/video';
 import { FocusPlayer } from './FocusPlayer';
 import { Sidebar } from './Sidebar';
@@ -34,6 +34,13 @@ interface DetailState {
   duration?: number;
    upMid?: number;
    upFans?: number;
+}
+
+interface PageInfo {
+  cid: number;
+  page: number;
+  part: string;
+  duration?: number;
 }
 
 interface DanmakuItem {
@@ -75,6 +82,7 @@ export const VideoDetailScreen: React.FC = () => {
     upMid: undefined,
     upFans: undefined,
   });
+  const [pages, setPages] = useState<PageInfo[]>([]);
   const [playUrl, setPlayUrl] = useState<string>('');
   const [playUrlTried, setPlayUrlTried] = useState(false);
   const [qualities, setQualities] = useState<Array<{ qn: number; label: string }>>([]);
@@ -99,6 +107,9 @@ export const VideoDetailScreen: React.FC = () => {
   const [sidebarMode, setSidebarMode] = useState<'upnext' | 'desc' | 'comments'>('upnext');
   const coverOpacity = useRef(new Animated.Value(1)).current;
   const cycleQualityRef = useRef<() => void>(() => {});
+  const lastTimeRef = useRef<number>(0);
+  const [useDash, setUseDash] = useState(false);
+  
 
   // 当切换到新视频时，重置侧边栏模式和评论状态
   useEffect(() => {
@@ -131,6 +142,7 @@ export const VideoDetailScreen: React.FC = () => {
       try {
         const res = await fetchVideoDetail(video.bvid);
         if (res) {
+          const pagesData: any[] = ((res as any).pages || []) as any[];
           const ownerMid = res.owner?.mid;
           setDetail({
             title: res.title || video.title,
@@ -138,12 +150,21 @@ export const VideoDetailScreen: React.FC = () => {
             upName: res.owner?.name || video.upName,
             play: res.stat?.view ?? video.play,
             danmaku: res.stat?.danmaku ?? video.danmaku,
-            cid: res.pages?.[0]?.cid,
+            cid: pagesData[0]?.cid,
             tag: res.tname,
             duration: res.duration,
             upMid: ownerMid,
             upFans: undefined,
           });
+
+          setPages(
+            pagesData.map((p: any, index: number) => ({
+              cid: p.cid,
+              page: typeof p.page === 'number' ? p.page : index + 1,
+              part: typeof p.part === 'string' ? p.part : '',
+              duration: typeof p.duration === 'number' ? p.duration : undefined,
+            }))
+          );
 
           if (ownerMid) {
             try {
@@ -198,15 +219,19 @@ export const VideoDetailScreen: React.FC = () => {
             return; // 等下个 effect 用最高清晰度重新获取 URL
           }
         }
-        setSelectedQn(res.currentQn || targetQn);
-        if (res.url) setPlayUrl(res.url);
+        const finalQn = res.currentQn || targetQn;
+        setSelectedQn(finalQn);
+        // 仅用于首次启动播放器（bootstrapping）；后续切换均走 DASH 无缝切换
+        if (!playUrl && res.url) {
+          setPlayUrl(res.url);
+        }
       } catch (err) {
         console.error('Failed to fetch play URL detail:', err);
       } finally {
         setPlayUrlTried(true);
       }
     })();
-  }, [video?.bvid, detail.cid, selectedQn]);
+  }, [video?.bvid, detail.cid, selectedQn, webReady, useDash]);
 
   // 获取弹幕
   useEffect(() => {
@@ -268,17 +293,20 @@ export const VideoDetailScreen: React.FC = () => {
     };
   }, [sidebarMode, video?.aid]);
 
-  // 获取推荐视频
+  // 获取为你推荐（单视频推荐）
   useEffect(() => {
+    const bvid = video?.bvid;
+    const aid = video?.aid;
+    if (!bvid && !aid) return;
     (async () => {
       try {
-        const res = await fetchPopularVideos();
+        const res = await fetchVideoRelated({ bvid, aid });
         setUpNext(res.slice(0, 10));
       } catch (err) {
-        console.error('Failed to fetch popular videos:', err);
+        console.error('Failed to fetch related videos:', err);
       }
     })();
-  }, []);
+  }, [video?.bvid, video?.aid]);
 
   // 解析弹幕 XML
   const parseDanmakuXml = (xml: string): DanmakuItem[] => {
@@ -322,6 +350,11 @@ export const VideoDetailScreen: React.FC = () => {
           if (typeof cycleQualityRef.current === 'function') {
             cycleQualityRef.current();
           }
+        } else if (data.type === 'time' && typeof data.currentTime === 'number') {
+          lastTimeRef.current = data.currentTime;
+        } else if (data.type === 'select_quality' && typeof data.qn === 'number') {
+          const qn = data.qn as number;
+          setSelectedQn(qn);
         }
       } catch {
         // ignore
@@ -355,8 +388,10 @@ export const VideoDetailScreen: React.FC = () => {
       sendToWeb({ type: 'danmaku', payload: danmakus });
     }
     sendToWeb({ type: 'danmaku_config', payload: { show: showDanmaku } });
-    if (qualityLabel) {
-      sendToWeb({ type: 'quality_label', payload: qualityLabel });
+    if (qualityLabel) sendToWeb({ type: 'quality_label', payload: qualityLabel });
+    if (qualities && qualities.length > 0) {
+      const opts = qualities.map((q) => mapQualityOption(q.qn));
+      sendToWeb({ type: 'quality_options', payload: opts });
     }
   }, [danmakus, showDanmaku, sendToWeb]);
 
@@ -394,27 +429,32 @@ export const VideoDetailScreen: React.FC = () => {
     [navigation]
   );
 
+  const handleSelectPage = useCallback(
+    (page: PageInfo) => {
+      setDetail((prev) => ({
+        ...prev,
+        cid: page.cid,
+        duration: page.duration ?? prev.duration,
+      }));
+      setSelectedQn(null);
+      setQualities([]);
+      setUseDash(false);
+      setPlayUrl('');
+      setPlayUrlTried(false);
+      setDanmakus([]);
+      lastTimeRef.current = 0;
+    },
+    []
+  );
+
   // 循环切换清晰度（放在 handleWebMessage 之前，避免 TS 前置引用告警）
   const handleCycleQuality = useCallback(() => {
     if (!qualities || qualities.length === 0) return;
     const current = selectedQn ?? qualities[0].qn;
     const idx = qualities.findIndex((q) => q.qn === current);
     const next = qualities[(idx + 1) % qualities.length];
-
-    // 简单限制：未登录时拒绝高于 720P(=64) 的选择，引导登录
-    if (!isLogin && next.qn > 64) {
-      Alert.alert('需要登录', '更高画质需要登录后访问，是否前往登录？', [
-        { text: '取消', style: 'cancel' },
-        {
-          text: '去登录',
-          onPress: () => navigation.navigate('Account' as any),
-        },
-      ]);
-      return;
-    }
-
     setSelectedQn(next.qn);
-  }, [qualities, selectedQn, isLogin, navigation]);
+  }, [qualities, selectedQn]);
 
   // 保持 ref 指向最新的切换函数
   useEffect(() => {
@@ -427,10 +467,53 @@ export const VideoDetailScreen: React.FC = () => {
     if (qualityLabel) sendToWeb({ type: 'quality_label', payload: qualityLabel });
   }, [webReady, qualityLabel, sendToWeb]);
 
+  // 同步清晰度选项给播放器
+  useEffect(() => {
+    if (!webReady) return;
+    if (!qualities || qualities.length === 0) return;
+    const opts = qualities.map((q) => mapQualityOption(q.qn));
+    sendToWeb({ type: 'quality_options', payload: opts });
+  }, [webReady, qualities, sendToWeb]);
+
+  // 尝试 DASH（虚拟 MPD）方案：初始化一次，后续切换只发 set_dash_quality
+  useEffect(() => {
+    if (!webReady) return;
+    if (!detail.cid) return;
+    (async () => {
+      try {
+        const qn = selectedQn ?? 16;
+        const dash = await fetchVideoPlayDash({ bvid: video?.bvid, aid: video?.aid, cid: detail.cid!, qn });
+        if (dash) {
+          const t = lastTimeRef.current || 0;
+          sendToWeb({ type: 'dash_sources', payload: { dash, time: t, qn } });
+          setUseDash(true);
+        }
+      } catch {}
+    })();
+  }, [webReady, detail.cid]);
+
+  // DASH 下的无缝清晰度切换：仅通知播放器切 Representation
+  useEffect(() => {
+    if (!webReady) return;
+    if (!useDash) return;
+    if (!selectedQn) return;
+    sendToWeb({ type: 'set_dash_quality', qn: selectedQn });
+  }, [webReady, useDash, selectedQn, sendToWeb]);
+
+  function mapQualityOption(qn: number): { qn: number; text: string; tag?: string } {
+    if (qn >= 120) return { qn, text: '4K 超清', tag: 'VIP' };
+    if (qn >= 112) return { qn, text: '1080P+ 60帧', tag: 'HQ' };
+    if (qn >= 80) return { qn, text: '1080P 高清', tag: 'HD' };
+    if (qn >= 64) return { qn, text: '720P' };
+    if (qn >= 32) return { qn, text: '480P' };
+    return { qn, text: '360P' };
+  }
+
   // 每次切到新视频时，重置清晰度选择，以便默认到最高画质
   useEffect(() => {
     setSelectedQn(null);
     setQualities([]);
+    setUseDash(false);
   }, [video?.bvid, detail.cid]);
 
   return (
@@ -501,9 +584,13 @@ export const VideoDetailScreen: React.FC = () => {
             commentsError={commentsError}
             commentsTotal={commentsTotal ?? undefined}
             onBackFromComments={() => setSidebarMode('upnext')}
+            pages={pages}
+            currentCid={detail.cid}
+            onSelectPage={handleSelectPage}
           />
         </View>
       )}
+      
     </View>
   );
 };
@@ -543,4 +630,5 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
   },
+  
 });

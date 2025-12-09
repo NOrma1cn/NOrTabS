@@ -33,6 +33,7 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <script src="https://cdn.jsdelivr.net/npm/flv.js@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dashjs@latest/dist/dash.all.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/pixi.js@7.x/dist/browser/pixi.min.js"></script>
     <style>
       @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap');
@@ -212,12 +213,40 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
       .video-title { color: var(--white); font-size: 15px; font-weight: 500; }
 
       .right-tools { display: flex; align-items: center; gap: 12px; }
-      .btn-quality {
-        height: 30px; padding: 0 12px; border-radius: 999px;
-        background: rgba(255,255,255,0.15);
-        border: 1px solid rgba(255,255,255,0.2);
-        color: #fff; font-weight: 700; font-size: 12px;
+      /* icon-only button for quality */
+      .btn-icon-sm { width: 40px; height: 40px; border-radius: 8px; }
+
+      /* Dynamic Island (quality) */
+      .quality-island-wrapper { position: absolute; inset: 0; z-index: 200; pointer-events: none; }
+      .quality-island-wrapper.open { pointer-events: auto; }
+      .quality-island-backdrop { position: absolute; inset: 0; }
+      .quality-island-box {
+        position: fixed; top: 24px; left: 50%; transform: translateX(-50%) translateY(10px) scale(0.98);
+        width: 300px; height: 260px; border-radius: 24px;
+        background: rgba(20,20,20,0.85);
+        -webkit-backdrop-filter: blur(24px);
+        backdrop-filter: blur(24px);
+        border: 1px solid rgba(255,255,255,0.1);
+        box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+        opacity: 0;
+        transition: opacity .4s cubic-bezier(0.25,0.8,0.25,1), transform .4s cubic-bezier(0.25,0.8,0.25,1);
+        pointer-events: auto;
       }
+      .quality-island-wrapper.open .quality-island-box { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+
+      .island-content { width: 100%; height: 100%; padding: 20px; display: flex; flex-direction: column; }
+      .quality-list { flex: 1; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+      .quality-list::-webkit-scrollbar { display: none; }
+      .q-item { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: 8px; cursor: pointer; transition: .2s; color: #fff; }
+      .q-item:hover { background: rgba(255,255,255,0.1); }
+      .q-item:active { background: rgba(255,255,255,0.15); transform: scale(0.99); }
+      .q-item.active { background: rgba(255,255,255,0.1); }
+      .q-name { font-size: 15px; font-weight: 400; display: flex; align-items: center; gap: 8px; }
+      .q-check { opacity: 0; color: #00AEEC; font-size: 14px; }
+      .q-item.active .q-check { opacity: 1; }
+      .tag { font-size: 10px; padding: 1px 5px; border-radius: 4px; font-weight: 600; }
+      .tag-vip { background: rgba(251, 114, 153, 0.2); color: #FB7299; border: 1px solid rgba(251, 114, 153, 0.3); }
+      .tag-hq { background: rgba(0, 174, 236, 0.2); color: #00AEEC; border: 1px solid rgba(0, 174, 236, 0.3); }
 
       .btn-rect {
         background: transparent;
@@ -516,12 +545,11 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
 
       <div class="ui-overlay hidden" id="uiLayer">
         <div class="top-bar">
-          <button class="btn-rect btn-icon-sm">
-            <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
-          </button>
           <div class="video-title">Bilibili Focus Player</div>
           <div class="right-tools">
-            <button class="btn-rect btn-quality" id="qualityBtn"><span id="qualityText">HD</span></button>
+            <button class="btn-rect btn-icon-sm" id="qualityIconBtn">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M10 3H3v7h7V3zm0 11H3v7h7v-7zm11-11h-7v7h7V3zm0 11h-7v7h7v-7z"/></svg>
+            </button>
             <button class="btn-rect btn-icon-sm" id="fullscreenBtn">
               <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M7 14h2v3h3v2H7v-5zm0-4h2V7h3V5H7v5zm9 7v-3h2v5h-5v-2h3zm-3-12v-2h5v5h-2V7h-3z"/></svg>
             </button>
@@ -551,6 +579,16 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
               <div class="seek-fill" id="seekFill"></div>
             </div>
             <div class="seek-thumb-rect" id="seekThumb"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- In-player Dynamic Island for Quality -->
+      <div class="quality-island-wrapper" id="qiWrap">
+        <div class="quality-island-backdrop" id="qiBackdrop"></div>
+        <div class="quality-island-box">
+          <div class="island-content">
+            <div class="quality-list" id="qiList"></div>
           </div>
         </div>
       </div>
@@ -596,9 +634,13 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
         var seekFwd = document.getElementById('seekFwd');
         var video = document.getElementById('videoElement');
         var fullscreenBtn = document.getElementById('fullscreenBtn');
-        var qualityBtn = document.getElementById('qualityBtn');
-        var qualityText = document.getElementById('qualityText');
+        var qualityIconBtn = document.getElementById('qualityIconBtn');
+        var qiWrap = document.getElementById('qiWrap');
+        var qiBackdrop = document.getElementById('qiBackdrop');
+        var qiList = document.getElementById('qiList');
         var currentQualityLabel = 'HD';
+        var qualityOptions = [];
+        var selectedQn = null;
         var brightnessIndicator = document.getElementById('brightnessIndicator');
         var volumeIndicator = document.getElementById('volumeIndicator');
         var danmakuLayer = document.getElementById('danmakuLayer');
@@ -746,15 +788,59 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
           });
         }
 
-        if (qualityBtn) {
-          qualityBtn.addEventListener('click', function(e) {
-            e.stopPropagation();
-            try {
-              if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-                window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'cycle_quality' }));
+        function renderQualityIsland() {
+          if (!qiList) return;
+          qiList.innerHTML = '';
+          var activeQn = selectedQn;
+          if (!activeQn && currentQualityLabel) {
+            for (var i = 0; i < qualityOptions.length; i++) {
+              if ((qualityOptions[i].text || '').indexOf(currentQualityLabel) !== -1) { activeQn = qualityOptions[i].qn; break; }
+            }
+          }
+          for (var i = 0; i < qualityOptions.length; i++) {
+            (function(opt){
+              var row = document.createElement('div');
+              row.className = 'q-item' + ((activeQn && opt.qn === activeQn) ? ' active' : '');
+              var name = document.createElement('div');
+              name.className = 'q-name';
+              name.textContent = opt.text || '';
+              if (opt.tag) {
+                var tag = document.createElement('span');
+                tag.className = 'tag ' + (opt.tag === 'VIP' ? 'tag-vip' : (opt.tag === 'HQ' ? 'tag-hq' : ''));
+                tag.textContent = opt.tag;
+                name.appendChild(tag);
               }
-            } catch (err) {}
+              var check = document.createElement('i');
+              check.className = 'q-check'; check.textContent = '✓';
+              row.appendChild(name);
+              row.appendChild(check);
+              row.addEventListener('click', function(e){
+                e.stopPropagation();
+                try {
+                  if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+                    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'select_quality', qn: opt.qn }));
+                  }
+                } catch (e) {}
+                selectedQn = opt.qn;
+                if (qiWrap) setTimeout(function(){ qiWrap.classList.remove('open'); }, 200);
+              });
+              qiList.appendChild(row);
+            })(qualityOptions[i]);
+          }
+          // no auto option
+        }
+
+        if (qualityIconBtn) {
+          qualityIconBtn.addEventListener('click', function(e) {
+            e.stopPropagation();
+            if (qiWrap) {
+              renderQualityIsland();
+              qiWrap.classList.add('open');
+            }
           });
+        }
+        if (qiBackdrop) {
+          qiBackdrop.addEventListener('click', function(){ if (qiWrap) qiWrap.classList.remove('open'); });
         }
 
         function startDrag(e) {
@@ -932,13 +1018,114 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
         }
 
         // 监听来自 RN 的消息，更新清晰度标签
+        // DASH support: build a minimal MPD from Bilibili dash JSON
+        function buildMPDFromDash(dash) {
+          if (!dash) return '';
+          var videoList = Array.isArray(dash.video) ? dash.video : [];
+          var audioList = Array.isArray(dash.audio) ? dash.audio : [];
+          var mpd = [];
+          mpd.push('<?xml version="1.0" encoding="UTF-8"?>');
+          mpd.push('<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1.5S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011" mediaPresentationDuration="PT0H30M0.00S">');
+          mpd.push('<Period>');
+          if (videoList.length) {
+            mpd.push('<AdaptationSet mimeType="video/mp4" contentType="video">');
+            for (var i=0;i<videoList.length;i++) {
+              var v = videoList[i];
+              var bw = v.bandwidth || 0;
+              var w = v.width || 0;
+              var h = v.height || 0;
+              var codecs = v.codecs || 'avc1.640028';
+              var base = (v.baseUrl || v.base_url || '').replace(/&/g,'&amp;');
+              mpd.push('<Representation id="v'+i+'" bandwidth="'+bw+'" width="'+w+'" height="'+h+'" codecs="'+codecs+'">');
+              mpd.push('<BaseURL>'+ base +'</BaseURL>');
+              mpd.push('</Representation>');
+            }
+            mpd.push('</AdaptationSet>');
+          }
+          if (audioList.length) {
+            mpd.push('<AdaptationSet mimeType="audio/mp4" contentType="audio">');
+            for (var j=0;j<audioList.length;j++) {
+              var a = audioList[j];
+              var abw = a.bandwidth || 0;
+              var acodecs = a.codecs || 'mp4a.40.2';
+              var abase = (a.baseUrl || a.base_url || '').replace(/&/g,'&amp;');
+              mpd.push('<Representation id="a'+j+'" bandwidth="'+abw+'" codecs="'+acodecs+'">');
+              mpd.push('<BaseURL>'+ abase +'</BaseURL>');
+              mpd.push('</Representation>');
+            }
+            mpd.push('</AdaptationSet>');
+          }
+          mpd.push('</Period>');
+          mpd.push('</MPD>');
+          return mpd.join('');
+        }
+
+        var dashPlayer = null;
+        var lastDashVideoList = null;
+        function initDash(xmlString, startTime) {
+          if (!window.dashjs || !video) return;
+          try { if (dashPlayer && dashPlayer.reset) { dashPlayer.reset(); dashPlayer = null; } } catch(e) {}
+          var blob = new Blob([xmlString], { type: 'application/dash+xml' });
+          var url = URL.createObjectURL(blob);
+          dashPlayer = window.dashjs.MediaPlayer().create();
+          dashPlayer.initialize(video, url, false);
+          dashPlayer.updateSettings({ 'streaming': { 'abr': { 'autoSwitchBitrate': { 'video': false } } } });
+          if (typeof startTime === 'number' && startTime > 0) {
+            dashPlayer.seek(startTime);
+          }
+          var p = video.play(); if (p && p.catch) p.catch(function(){});
+        }
+
         window.addEventListener('message', function(ev) {
           try {
             var data = ev && ev.data ? JSON.parse(ev.data) : null;
             if (!data || !data.type) return;
             if (data.type === 'quality_label') {
               currentQualityLabel = String(data.payload || 'HD');
-              if (qualityText) qualityText.textContent = currentQualityLabel;
+              var matched = null;
+              for (var i=0;i<qualityOptions.length;i++) {
+                if ((qualityOptions[i].text||'').indexOf(currentQualityLabel) !== -1) { matched = qualityOptions[i]; break; }
+              }
+              if (matched) selectedQn = matched.qn;
+              renderQualityIsland();
+            } else if (data.type === 'quality_options') {
+              qualityOptions = Array.isArray(data.payload) ? data.payload : [];
+              renderQualityIsland();
+            } else if (data.type === 'switch_url') {
+              var nu = data.url || '';
+              var tt = Number(data.time || 0) || 0;
+              switchToUrl(nu, tt);
+            } else if (data.type === 'dash_sources') {
+              // payload: { dash: { video:[], audio:[] }, time?: number, qn?: number }
+              var dash = data.payload && (data.payload.dash || data.payload);
+              var desiredQn = (data.payload && data.payload.qn) || null;
+              if (dash) {
+                var xml = buildMPDFromDash(dash);
+                initDash(xml, Number(data.payload && data.payload.time || 0) || 0);
+                lastDashVideoList = Array.isArray(dash.video) ? dash.video : null;
+                if (desiredQn && Array.isArray(dash.video) && dash.video.length && dashPlayer) {
+                  var idx = -1;
+                  for (var i=0;i<dash.video.length;i++) {
+                    if (dash.video[i] && Number(dash.video[i].id||0) === Number(desiredQn)) { idx = i; break; }
+                  }
+                  if (idx >= 0) {
+                    setTimeout(function(){
+                      try { if (dashPlayer && dashPlayer.setQualityFor) dashPlayer.setQualityFor('video', idx, true); } catch(e) {}
+                    }, 100);
+                  }
+                }
+              }
+            } else if (data.type === 'set_dash_quality') {
+              var qn = Number(data.qn || 0) || 0;
+              if (dashPlayer && lastDashVideoList && lastDashVideoList.length) {
+                var idx2 = -1;
+                for (var k=0;k<lastDashVideoList.length;k++) {
+                  if (lastDashVideoList[k] && Number(lastDashVideoList[k].id||0) === qn) { idx2 = k; break; }
+                }
+                if (idx2 >= 0) {
+                  try { dashPlayer.setQualityFor('video', idx2, true); } catch(e) {}
+                }
+              }
             }
           } catch (e) {}
         });
@@ -1174,6 +1361,7 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
           } catch (e) {}
         });
 
+        var flvPlayer = null;
         var isFlv = url.indexOf('.flv') !== -1;
         function playDirect() {
           video.src = url;
@@ -1182,12 +1370,57 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
         }
 
         if (isFlv && window.flvjs && window.flvjs.isSupported()) {
-          var flvPlayer = window.flvjs.createPlayer({ type: 'flv', url: url });
+          flvPlayer = window.flvjs.createPlayer({ type: 'flv', url: url });
           flvPlayer.attachMediaElement(video);
           flvPlayer.load();
           flvPlayer.play();
         } else {
           playDirect();
+        }
+
+        function switchToUrl(nextUrl, time) {
+          if (!nextUrl) return;
+          var nextIsFlv = nextUrl.indexOf('.flv') !== -1;
+          try {
+            if (flvPlayer) {
+              try { flvPlayer.unload && flvPlayer.unload(); } catch(e) {}
+              try { flvPlayer.detachMediaElement && flvPlayer.detachMediaElement(); } catch(e) {}
+              try { flvPlayer.destroy && flvPlayer.destroy(); } catch(e) {}
+            }
+          } catch(e) {}
+          flvPlayer = null;
+
+          function seekAndPlay() {
+            function doSeek() {
+              try { if (isFinite(time) && time > 0) video.currentTime = Math.max(0, Math.min(time, video.duration || time)); } catch(e) {}
+              var p = video.play(); if (p && p.catch) p.catch(function(){});
+            }
+            if (video.readyState >= 1) doSeek();
+            else {
+              var onReady = function(){
+                video.removeEventListener('loadedmetadata', onReady);
+                video.removeEventListener('canplay', onReady);
+                doSeek();
+              };
+              video.addEventListener('loadedmetadata', onReady);
+              video.addEventListener('canplay', onReady);
+            }
+          }
+
+          if (nextIsFlv && window.flvjs && window.flvjs.isSupported()) {
+            try {
+              flvPlayer = window.flvjs.createPlayer({ type: 'flv', url: nextUrl });
+              flvPlayer.attachMediaElement(video);
+              flvPlayer.load();
+              flvPlayer.play();
+              seekAndPlay();
+            } catch(e) {
+              video.src = nextUrl; seekAndPlay();
+            }
+          } else {
+            video.src = nextUrl;
+            seekAndPlay();
+          }
         }
 
         function renderDanmaku() {

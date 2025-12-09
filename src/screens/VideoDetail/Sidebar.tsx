@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, Pressable, Image, ScrollView, ActivityIndicator } from 'react-native';
 import { colors } from '../../theme/colors';
 import type { VideoCard } from '../../types/video';
@@ -31,6 +31,14 @@ interface SidebarProps {
   commentsError?: string | null;
   commentsTotal?: number;
   onBackFromComments: () => void;
+  pages?: {
+    cid: number;
+    page: number;
+    part: string;
+    duration?: number;
+  }[];
+  currentCid?: number;
+  onSelectPage?: (page: { cid: number; page: number; part: string; duration?: number }) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -43,12 +51,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
   commentsError,
   commentsTotal,
   onBackFromComments,
+  pages,
+  currentCid,
+  onSelectPage,
 }) => {
+  const [showPagesSheet, setShowPagesSheet] = useState(false);
+  const hasMultiPages = Array.isArray(pages) && pages.length > 1;
+  const currentPageIndex =
+    hasMultiPages && currentCid
+      ? pages!.findIndex((p) => p.cid === currentCid)
+      : -1;
+
   return (
     <View style={styles.root}>
       {mode === 'upnext' && (
         <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-          <Text style={styles.sectionTitle}>接下来播放</Text>
+          <Text style={styles.sectionTitle}>为你推荐</Text>
           <View style={styles.upnextList}>
             {upNext.map((v) => (
               <Pressable key={v.bvid} style={styles.card} onPress={() => onSelectVideo(v)}>
@@ -135,6 +153,74 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </View>
       )}
+
+      {hasMultiPages && mode === 'upnext' && (
+        <View style={styles.pagesTriggerContainer}>
+          <Pressable style={styles.pagesTrigger} onPress={() => setShowPagesSheet(true)}>
+            <MaterialCommunityIcons name="playlist-play" size={16} color={colors.accent} />
+            <Text style={styles.pagesTriggerText} numberOfLines={1}>
+              分P
+              {pages && pages.length > 1 ? ` · ${pages.length}` : ''}
+              {currentPageIndex >= 0 && pages
+                ? ` · 正在播放 P${pages[currentPageIndex].page}`
+                : ''}
+            </Text>
+            <MaterialCommunityIcons name="chevron-up" size={18} color={colors.textSecondary} />
+          </Pressable>
+        </View>
+      )}
+
+      {hasMultiPages && showPagesSheet && (
+        <View style={styles.pagesSheetOverlay} pointerEvents="box-none">
+          <Pressable style={styles.pagesSheetMask} onPress={() => setShowPagesSheet(false)} />
+          <View style={styles.pagesSheet}>
+            <View style={styles.pagesSheetHandleRow}>
+              <View style={styles.pagesSheetHandle} />
+            </View>
+            <View style={styles.pagesSheetHeader}>
+              <Text style={styles.pagesSheetTitle}>分P 播放列表</Text>
+              <Pressable onPress={() => setShowPagesSheet(false)} hitSlop={8}>
+                <MaterialCommunityIcons name="close" size={18} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+            <ScrollView style={styles.pagesScroll} contentContainerStyle={styles.pagesScrollContent}>
+              {pages!.map((p) => {
+                const active = currentCid === p.cid;
+                return (
+                  <Pressable
+                    key={p.cid}
+                    style={[styles.pageItem, active && styles.pageItemActive]}
+                    onPress={() => {
+                      setShowPagesSheet(false);
+                      onSelectPage && onSelectPage(p);
+                    }}
+                  >
+                    <Text style={[styles.pageIndex, active && styles.pageIndexActive]}>P{p.page}</Text>
+                    <View style={styles.pageInfo}>
+                      <Text
+                        numberOfLines={2}
+                        style={[styles.pageTitle, active && styles.pageTitleActive]}
+                      >
+                        {p.part || `P${p.page}`}
+                      </Text>
+                      {!!p.duration && (
+                        <Text style={styles.pageMeta}>{formatDuration(p.duration)}</Text>
+                      )}
+                    </View>
+                    {active && (
+                      <MaterialCommunityIcons
+                        name="equalizer"
+                        size={16}
+                        color={colors.accent}
+                      />
+                    )}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      )}
     </View>
   );
 };
@@ -166,6 +252,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
     paddingVertical: 12,
     paddingHorizontal: 12,
+    position: 'relative',
   },
   scroll: {
     flex: 1,
@@ -337,5 +424,110 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.textPrimary,
     marginTop: 2,
+  },
+  pagesTriggerContainer: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 12,
+  },
+  pagesTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderSoft,
+  },
+  pagesTriggerText: {
+    flex: 1,
+    marginHorizontal: 8,
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  pagesSheetOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: 'flex-end',
+  },
+  pagesSheetMask: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
+  pagesSheet: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    paddingBottom: 12,
+    maxHeight: 420,
+  },
+  pagesSheetHandleRow: {
+    alignItems: 'center',
+    paddingTop: 8,
+    paddingBottom: 4,
+  },
+  pagesSheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+  },
+  pagesSheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderSoft,
+  },
+  pagesSheetTitle: {
+    fontSize: 14,
+    color: colors.textPrimary,
+  },
+  pagesScroll: {
+    maxHeight: 360,
+  },
+  pagesScrollContent: {
+    paddingHorizontal: 8,
+    paddingBottom: 16,
+  },
+  pageItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  pageItemActive: {
+    backgroundColor: 'rgba(251, 114, 153, 0.15)',
+  },
+  pageIndex: {
+    width: 32,
+    textAlign: 'center',
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  pageIndexActive: {
+    color: colors.accent,
+    fontWeight: '600',
+  },
+  pageInfo: {
+    flex: 1,
+    paddingHorizontal: 4,
+  },
+  pageTitle: {
+    fontSize: 13,
+    color: colors.textPrimary,
+  },
+  pageTitleActive: {
+    color: colors.accent,
+  },
+  pageMeta: {
+    marginTop: 2,
+    fontSize: 11,
+    color: colors.textSecondary,
   },
 });

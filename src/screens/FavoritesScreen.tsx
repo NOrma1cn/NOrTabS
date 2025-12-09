@@ -5,7 +5,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/RootNavigator';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors } from '../theme/colors';
-import { checkLogin, fetchFavFolders, fetchFavResources, fetchToViewList, type FavFolderItem } from '../api/bilibili';
+import { checkLogin, fetchFavFolders, fetchFavResources, fetchFavResourcesPage, fetchToViewList, type FavFolderItem } from '../api/bilibili';
 
 type Privacy = 'public' | 'private' | undefined;
 interface PlaylistItem {
@@ -36,6 +36,7 @@ export default function FavoritesScreen() {
   const [page, setPage] = useState<number>(1);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
   const [hasMore, setHasMore] = useState<boolean>(false);
+  const [expectedTotal, setExpectedTotal] = useState<number | undefined>(undefined);
   const { width } = useWindowDimensions();
   const isNarrow = width < 1100;
 
@@ -72,6 +73,7 @@ export default function FavoritesScreen() {
     setHeaderCover(mapped[0]?.cover);
     setPage(1);
     setHasMore(false);
+    setExpectedTotal(mapped.length);
     setPlaylists((prev) => {
       const others = prev.filter((p) => p.id !== 'toview');
       return [{ id: 'toview', title: '稍后观看', count: mapped.length, privacy: 'private', cover: mapped[0]?.cover }, ...others];
@@ -107,8 +109,8 @@ export default function FavoritesScreen() {
   }, []);
 
   const loadFolderVideos = useCallback(async (mediaId: number) => {
-    const list = await fetchFavResources(mediaId, 1, 30);
-    const mapped: VideoItem[] = list.map((v) => ({
+    const pageResp = await fetchFavResourcesPage(mediaId, 1, 30);
+    const mapped: VideoItem[] = pageResp.list.map((v) => ({
       id: v.bvid || String(v.aid),
       title: v.title,
       author: v.upName || '',
@@ -116,14 +118,23 @@ export default function FavoritesScreen() {
       cover: v.cover,
       durationSec: v.duration || 0,
     }));
-    setVideos(mapped);
+    const seen = new Set<string>();
+    const deduped = mapped.filter((it) => {
+      if (seen.has(it.id)) return false;
+      seen.add(it.id);
+      return true;
+    });
+    setVideos(deduped);
     setHeaderCover(mapped[0]?.cover);
     setPage(1);
-    setHasMore(list.length >= 30);
+    const total = playlists.find((p) => p.id === String(mediaId))?.count;
+    setExpectedTotal(total);
+    const wantMore = typeof total === 'number' ? (deduped.length < total) : pageResp.hasMore;
+    setHasMore(!!wantMore);
     if (mapped[0]?.cover) {
       setPlaylists((prev) => prev.map((p) => (p.id === String(mediaId) && !p.cover ? { ...p, cover: mapped[0]!.cover } : p)));
     }
-  }, []);
+  }, [playlists]);
 
   const loadMoreFolder = useCallback(async () => {
     if (activeId === 'toview' || loadingMore || !hasMore) return;
@@ -132,9 +143,9 @@ export default function FavoritesScreen() {
     setLoadingMore(true);
     try {
       const next = page + 1;
-      const list = await fetchFavResources(mediaId, next, 30);
-      if (list.length > 0) {
-        const mapped: VideoItem[] = list.map((v) => ({
+      const pageResp = await fetchFavResourcesPage(mediaId, next, 30);
+      if (pageResp.list.length > 0) {
+        const mapped: VideoItem[] = pageResp.list.map((v) => ({
           id: v.bvid || String(v.aid),
           title: v.title,
           author: v.upName || '',
@@ -142,24 +153,32 @@ export default function FavoritesScreen() {
           cover: v.cover,
           durationSec: v.duration || 0,
         }));
-        setVideos((prev) => [...prev, ...mapped]);
+        let nextLen = 0;
+        setVideos((prev) => {
+          const existing = new Set<string>(prev.map((x) => x.id));
+          const uniqueMapped = mapped.filter((it) => !existing.has(it.id));
+          nextLen = prev.length + uniqueMapped.length;
+          return [...prev, ...uniqueMapped];
+        });
         setPage(next);
-        setHasMore(list.length >= 30);
+        const wantMore = typeof expectedTotal === 'number' ? (nextLen < expectedTotal) : pageResp.hasMore;
+        setHasMore(!!wantMore);
       } else {
         setHasMore(false);
       }
     } finally {
       setLoadingMore(false);
     }
-  }, [activeId, page, loadingMore, hasMore]);
+  }, [activeId, page, loadingMore, hasMore, expectedTotal]);
 
   useEffect(() => {
     (async () => {
       try {
         const nav = await checkLogin();
         if (nav?.uname) setUsername(nav.uname);
-        if (nav?.mid) await loadFolders(nav.mid);
+        // 先加载“稍后观看”，避免列表初次渲染后再将其插入到顶部导致突变
         await loadToView();
+        if (nav?.mid) await loadFolders(nav.mid);
       } catch {}
     })();
   }, [loadFolders, loadToView]);

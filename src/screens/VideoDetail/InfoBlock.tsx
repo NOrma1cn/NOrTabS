@@ -279,20 +279,7 @@ export const InfoBlock: React.FC<InfoBlockProps> = ({
             </Pressable>
           </View>
 
-          {!!onPressQuality && (
-            <View style={styles.glassPill}>
-              <Pressable
-                style={styles.actionBtn}
-                android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
-                onPress={onPressQuality}
-              >
-                <View style={styles.actionRow}>
-                  <MaterialCommunityIcons name="video" size={22} color={colors.textPrimary} />
-                  <Text style={[styles.actionText, styles.actionTextWithIcon]}>{qualityLabel || 'HD'}</Text>
-                </View>
-              </Pressable>
-            </View>
-          )}
+          {/* 清晰度按钮已移除，改为页面级灵动岛触发 */}
 
           <View style={[styles.glassPill, styles.morePill]}>
             <Pressable style={[styles.actionBtn, styles.moreBtn]} android_ripple={{ color: 'rgba(255,255,255,0.12)' }}>
