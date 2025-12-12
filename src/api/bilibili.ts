@@ -1,4 +1,4 @@
-// Bilibili API 封装：基�?https://github.com/SocialSisterYi/bilibili-API-collect 文档
+// Bilibili API 封装：基�?https://github.com/SocialSisterYi/bilibili-API-collect 文档
 import type { VideoCard } from '../types/video';
 import pako from 'pako';
 
@@ -153,7 +153,34 @@ export async function fetchVideoDetail(bvid?: string, aid?: number) {
   return json.data.View;
 }
 
-// 搜索视频（简化版，未做复杂签名，仅适配公开接口，如果后�?B 站更改规则可能需要调整）�?
+export async function fetchVideoTags(aid: number): Promise<
+  Array<{
+    tag_id: number;
+    tag_name: string;
+    music_id?: string;
+    tag_type?: string;
+    jump_url?: string;
+  }>
+> {
+  // 优先使用 view/detail，因为部分视频的听歌识曲（bgm）标签出现在 data.Tags 中
+  try {
+    const json = await request<any>('/x/web-interface/view/detail', { aid });
+    if (json.code === 0) {
+      const tags = json?.data?.Tags ?? json?.data?.tags;
+      if (Array.isArray(tags)) return tags;
+    }
+  } catch {}
+
+  // 回退：通用视频标签
+  const json2 = await request<any>('/x/tag/archive/tags', { aid });
+  if (json2.code !== 0) {
+    throw new Error(json2.message || 'Failed to load video tags');
+  }
+  const data = json2.data;
+  return Array.isArray(data) ? data : [];
+}
+
+// 搜索视频（简化版，未做复杂签名，仅适配公开接口，如果后�?B 站更改规则可能需要调整）�?
 // https://github.com/SocialSisterYi/bilibili-API-collect/blob/master/docs/search/search_type.md
 interface SearchResultItem {
   aid: number;
@@ -218,10 +245,10 @@ interface PlayUrlResponse {
     accept_description?: string[];
     quality?: number;
     support_formats?: Array<{
-      quality: number; // qn 值，�?112, 80, 64, 32, 16
+      quality: number; // qn 值，�?112, 80, 64, 32, 16
       format?: string;
-      new_description?: string; // �?1080P 高码�?/ 1080P / 720P �?
-      display_desc?: string; // 有的返回此字�?
+      new_description?: string; // �?1080P 高码�?/ 1080P / 720P �?
+      display_desc?: string; // 有的返回此字�?
     }>;
     dash?: {
       duration?: number;
@@ -250,7 +277,7 @@ export async function fetchVideoPlayUrl(options: {
   bvid?: string;
   aid?: number;
   cid: number;
-  qn?: number; // 清晰度，默认 16�?60P，游客可用），后续可根据登录态再调高
+  qn?: number; // 清晰度，默认 16�?60P，游客可用），后续可根据登录态再调高
 }): Promise<string | null> {
   const { bvid, aid, cid, qn = 16 } = options;
 
@@ -260,7 +287,7 @@ export async function fetchVideoPlayUrl(options: {
     cid,
     qn,
     fnver: 0,
-    fnval: 0, // 仅请求传�?flv/mp4，便�?HTML5 直接播放
+    fnval: 0, // 仅请求传�?flv/mp4，便�?HTML5 直接播放
     platform: 'html5',
     fourk: 0,
   });
@@ -280,7 +307,7 @@ export async function fetchVideoPlayUrl(options: {
   return primary.url || primary.backup_url?.[0] || null;
 }
 
-// 获取播放地址 + 可用清晰度列�?
+// 获取播放地址 + 可用清晰度列�?
 export async function fetchVideoPlayUrlDetail(options: {
   bvid?: string;
   aid?: number;
@@ -326,7 +353,7 @@ export async function fetchVideoPlayUrlDetail(options: {
     qualities = list.map((v, i) => ({ qn: v, label: desc[i] || String(v) }));
   }
 
-  // 去重并按 qn 降序排列（通常数值越大清晰度越高�?
+  // 去重并按 qn 降序排列（通常数值越大清晰度越高�?
   const seen = new Set<number>();
   qualities = qualities
     .filter((q) => (seen.has(q.qn) ? false : (seen.add(q.qn), true)))
@@ -336,7 +363,7 @@ export async function fetchVideoPlayUrlDetail(options: {
   return { url, qualities, currentQn };
 }
 
-// 获取 DASH 源（video/audio 列表），用于�?WebView 侧生成虚�?MPD �?dash.js
+// 获取 DASH 源（video/audio 列表），用于�?WebView 侧生成虚�?MPD �?dash.js
 export async function fetchVideoPlayDash(options: {
   bvid?: string;
   aid?: number;
@@ -351,12 +378,71 @@ export async function fetchVideoPlayDash(options: {
     cid,
     qn,
     fnver: 0,
-    fnval: 16, // DASH（MP4�?
+    fnval: 16, // DASH（MP4）
     platform: 'html5',
     fourk,
+    high_quality: 1,
   });
   if ((json as any)?.code !== 0) return null;
   return (json as any)?.data?.dash || null;
+}
+
+// 获取 DASH 音频流直链（m4s）。用于“听歌识曲”伪播放：优先平台 pc + fnval=4048
+export async function fetchVideoPlayDashAudioUrl(options: {
+  bvid?: string;
+  aid?: number;
+  cid: number;
+  qn?: number;
+}): Promise<string | null> {
+  const { bvid, aid, cid, qn = 80 } = options;
+  const json = await request<PlayUrlResponse>('/x/player/playurl', {
+    bvid,
+    avid: aid,
+    cid,
+    qn,
+    fnver: 0,
+    fnval: 4048,
+    platform: 'pc',
+    fourk: 1,
+    high_quality: 1,
+  });
+  if ((json as any)?.code !== 0) return null;
+  const audio = (json as any)?.data?.dash?.audio;
+  if (!Array.isArray(audio) || audio.length === 0) return null;
+
+  // 选择最高音质：优先 bandwidth 最大（通常对应 192K 或更高），其次按 id 降序
+  const sorted = [...audio].sort((a: any, b: any) => {
+    const bwA = typeof a?.bandwidth === 'number' ? a.bandwidth : -1;
+    const bwB = typeof b?.bandwidth === 'number' ? b.bandwidth : -1;
+    if (bwA !== bwB) return bwB - bwA;
+    const idA = typeof a?.id === 'number' ? a.id : -1;
+    const idB = typeof b?.id === 'number' ? b.id : -1;
+    return idB - idA;
+  });
+
+  const best = sorted[0];
+  return best?.baseUrl || best?.base_url || best?.backupUrl?.[0] || best?.backup_url?.[0] || null;
+}
+
+export async function fetchBgmDetail(musicId: string): Promise<any | null> {
+  const mid = String(musicId || '').trim();
+  if (!mid) return null;
+  const json = await request<any>('/x/copyright-music-publicity/bgm/detail', {
+    music_id: mid,
+  });
+  if (json.code !== 0) return null;
+  return json.data || null;
+}
+
+export async function fetchBgmRecommendList(musicId: string): Promise<any[]> {
+  const mid = String(musicId || '').trim();
+  if (!mid) return [];
+  const json = await request<any>('/x/copyright-music-publicity/bgm/recommend_list', {
+    music_id: mid,
+  });
+  if (json.code !== 0) return [];
+  const list = json?.data?.list;
+  return Array.isArray(list) ? list : [];
 }
 
 // 弹幕 XML（传统接口）：https://github.com/SocialSisterYi/bilibili-API-collect/blob/master/docs/danmaku/dm_xml.md
@@ -378,9 +464,9 @@ export async function fetchDanmakuXml(cid: number): Promise<string> {
     throw new Error(`Bilibili API error: ${res.status}`);
   }
 
-  // 兼容两种情况�?
-  // 1）fetch 已根�?Content-Encoding 自动解压，buf 已经�?XML 文本�?
-  // 2）buf 仍为 deflate/raw-deflate 压缩数据，需要手动解压�?
+  // 兼容两种情况�?
+  // 1）fetch 已根�?Content-Encoding 自动解压，buf 已经�?XML 文本�?
+  // 2）buf 仍为 deflate/raw-deflate 压缩数据，需要手动解压�?
   const buf = await res.arrayBuffer();
   const raw = new Uint8Array(buf);
 
@@ -406,7 +492,7 @@ export async function fetchDanmakuXml(cid: number): Promise<string> {
     return directText;
   }
 
-  // 若直接解码看起来不像 XML，再尝试解压（优�?raw deflate，再退回带 zlib 头的 deflate�?
+  // 若直接解码看起来不像 XML，再尝试解压（优�?raw deflate，再退回带 zlib 头的 deflate�?
   try {
     let inflated: Uint8Array;
     try {
@@ -421,7 +507,7 @@ export async function fetchDanmakuXml(cid: number): Promise<string> {
   }
 }
 
-// 弹幕发送（需登录 + csrf=bili_jct�?
+// 弹幕发送（需登录 + csrf=bili_jct�?
 export async function sendDanmaku(options: {
   cid: number;
   aid?: number;
@@ -468,17 +554,52 @@ export async function sendDanmaku(options: {
   return true;
 }
 
-// 评论列表（视�?type=1，oid �?aid�?
-export async function fetchReplies(options: { oid: number; type?: number; pn?: number; ps?: number }) {
-  const { oid, type = 1, pn = 1, ps = 20 } = options;
-  const json = await request<any>('/x/v2/reply', { oid, type, pn, ps });
+// 评论列表（视�?type=1，oid �?aid�?
+export async function fetchReplies(options: {
+  oid: number;
+  type?: number;
+  pn?: number;
+  ps?: number;
+  sort?: number;
+  nohot?: number;
+}) {
+  const { oid, type = 1, pn = 1, ps = 20, sort, nohot } = options;
+  const safePs = Math.max(1, Math.min(ps, 20));
+  const json = await request<any>('/x/v2/reply', { oid, type, pn, ps: safePs, sort, nohot });
   if (json.code !== 0) {
     throw new Error(json.message || 'Failed to load replies');
   }
   return json.data;
 }
 
-// 发表评论（需登录 + csrf=bili_jct�?
+export async function fetchHotReplies(options: { oid: number; type?: number; pn?: number; ps?: number }) {
+  const { oid, type = 1, pn = 1, ps = 10 } = options;
+  const safePs = Math.max(1, Math.min(ps, 20));
+  const json = await request<any>('/x/v2/reply/hot', { oid, type, pn, ps: safePs });
+  if (json.code !== 0) {
+    throw new Error(json.message || 'Failed to load hot replies');
+  }
+  return json.data;
+}
+
+export async function fetchReplyReplies(options: {
+  oid: number;
+  root: number;
+  type?: number;
+  pn?: number;
+  ps?: number;
+  parent?: number;
+}) {
+  const { oid, root, type = 1, pn = 1, ps = 20, parent } = options;
+  const safePs = Math.max(1, Math.min(ps, 20));
+  const json = await request<any>('/x/v2/reply/reply', { oid, type, root, pn, ps: safePs, parent });
+  if (json.code !== 0) {
+    throw new Error(json.message || 'Failed to load reply replies');
+  }
+  return json.data;
+}
+
+// 发表评论（需登录 + csrf=bili_jct�?
 export async function postReply(options: {
   oid: number; // aid
   type?: number; // 1 视频
@@ -519,7 +640,7 @@ export async function postReply(options: {
   return true;
 }
 
-// 历史记录（需登录�?
+// 历史记录（需登录�?
 export async function fetchHistory(pn = 1, ps = 20, debug: boolean = false) {
   try {
     const json = await request<any>('/x/v2/history', { pn, ps, type: 'archive' });
@@ -552,7 +673,7 @@ export async function fetchHistory(pn = 1, ps = 20, debug: boolean = false) {
   return [];
 }
 
-// 清空历史（需登录 + csrf�?
+// 清空历史（需登录 + csrf�?
 export async function clearHistory(csrf: string): Promise<boolean> {
   if (!csrf) throw new Error('csrf (bili_jct) is required');
   const body = new URLSearchParams({ csrf });
@@ -613,7 +734,7 @@ export async function fetchAudioPlayUrl(sid: number): Promise<string | null> {
   return url || null;
 }
 
-// 扫码登录：生成二维码 + 轮询状�?
+// 扫码登录：生成二维码 + 轮询状�?
 // 文档：https://socialsisteryi.github.io/bilibili-API-collect/docs/login/login_action/QR.html
 
 interface QrGenerateResponse {
@@ -641,7 +762,7 @@ interface QrPollResponse {
   message: string;
   ttl: number;
   data: {
-    code: number; // -4 未扫�? -5 已扫码未确认, -2 过期, 0 成功
+    code: number; // -4 未扫�? -5 已扫码未确认, -2 过期, 0 成功
     message: string;
   };
 }
@@ -666,7 +787,7 @@ export async function pollQrLoginStatus(qrcodeKey: string): Promise<QrLoginStatu
   return 'not_scanned';
 }
 
-// 返回状态并�?confirmed 时带上用于落登录 Cookie 的跳�?URL
+// 返回状态并�?confirmed 时带上用于落登录 Cookie 的跳�?URL
 export async function pollQrLoginStatusWithUrl(qrcodeKey: string): Promise<{ status: QrLoginStatus; confirmUrl?: string }> {
   const json = await passportRequest<QrPollResponse & { data: QrPollResponse['data'] & { url?: string } }>('/x/passport-login/web/qrcode/poll', {
     qrcode_key: qrcodeKey,
@@ -725,7 +846,7 @@ export async function fetchFollowings(vmid: number, pn = 1, ps = 50): Promise<Fo
 // 用户稿件列表（按时间）：/x/space/arc/search?mid=&pn=&ps=&order=pubdate
 export async function fetchSpaceVideos(mid: number, pn = 1, ps = 30): Promise<VideoCard[]> {
   if (!mid) return [];
-  // 某些环境下需�?space.bilibili.com 作为 Referer 才会返回数据
+  // 某些环境下需�?space.bilibili.com 作为 Referer 才会返回数据
   const url = new URL(BASE_URL + '/x/space/arc/search');
   url.searchParams.set('mid', String(mid));
   url.searchParams.set('pn', String(pn));
@@ -873,13 +994,25 @@ export async function fetchUpStats(mid: number): Promise<{ fans: number }> {
 }
 
 // 检测登录状态：/x/web-interface/nav
-export async function checkLogin(): Promise<{ isLogin: boolean; uname?: string; mid?: number; face?: string }> {
+export async function checkLogin(): Promise<{
+  isLogin: boolean;
+  uname?: string;
+  mid?: number;
+  face?: string;
+  vipStatus?: number;
+  vipType?: number;
+  vipLabel?: string;
+}> {
   const json = await request<any>('/x/web-interface/nav', { ts: Date.now() });
   if (json.code !== 0) {
     return { isLogin: false };
   }
   const data = json.data || {};
-  return { isLogin: !!data.isLogin, uname: data.uname, mid: data.mid, face: data?.face };
+  const vip = data.vip || {};
+  const vipType = typeof data.vipType === 'number' ? data.vipType : (typeof vip.type === 'number' ? vip.type : undefined);
+  const vipStatus = typeof data.vipStatus === 'number' ? data.vipStatus : (typeof vip.status === 'number' ? vip.status : undefined);
+  const vipLabel = (data.vip_label && data.vip_label.text) || (vip.label && vip.label.text) || undefined;
+  return { isLogin: !!data.isLogin, uname: data.uname, mid: data.mid, face: data?.face, vipStatus, vipType, vipLabel };
 }
 
 export async function logout(csrf: string): Promise<boolean> {
@@ -909,7 +1042,7 @@ export async function logout(csrf: string): Promise<boolean> {
   return false;
 }
 
-// ===================== 收藏�?/ 稍后再看 =====================
+// ===================== 收藏�?/ 稍后再看 =====================
 export interface FavFolderItem {
   id: number;
   fid?: number;
@@ -971,9 +1104,8 @@ export async function fetchFavResources(mediaId: number, pn = 1, ps = 20): Promi
     }));
 }
 
-// 包装版：同时返回 hasMore（优先使�?data.has_more 字段；若无则用长度判断）
-export async function fetchFavResourcesPage(mediaId: number, pn = 1, ps = 20): Promise<{ list: VideoCard[]; hasMore: boolean }>; 
-export async function fetchFavResourcesPage(mediaId: number, pn = 1, ps = 20): Promise<{ list: VideoCard[]; hasMore: boolean }> {
+// 包装版：同时返回 hasMore（优先使�?data.has_more 字段；若无则用长度判断）
+export async function fetchFavResourcesPage(mediaId: number, pn: number, ps: number): Promise<{ list: VideoCard[]; hasMore: boolean }>; export async function fetchFavResourcesPage(mediaId: number, pn = 1, ps = 20): Promise<{ list: VideoCard[]; hasMore: boolean }> {
   if (!mediaId) return { list: [], hasMore: false };
   const json = await request<FavResourceListResp>('/x/v3/fav/resource/list', { media_id: mediaId, pn, ps, order: 'mtime', platform: 'web' });
   if ((json as any)?.code !== 0) return { list: [], hasMore: false };

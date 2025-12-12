@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, Image } from 'react-native';
 import { colors } from '../../../theme/colors';
 
@@ -9,23 +9,119 @@ export interface SidebarCommentItem {
   message: string;
   ctime: number;
   like: number;
+  rcount?: number;
+  previewAvatars?: string[];
+  parentId?: number;
+  replyToName?: string;
+  previewReplies?: Array<{
+    id: number;
+    uname: string;
+    avatar?: string;
+    message: string;
+    ctime: number;
+    like: number;
+    rcount?: number;
+    parentId?: number;
+    replyToName?: string;
+  }>;
 }
+
+type FollowupListProps = {
+  oid?: number;
+  rootId: number;
+  parentId: number;
+  totalCount: number;
+  initialItems?: SidebarCommentItem[];
+  prefetch?: boolean;
+  showAvatars?: boolean;
+  rootUname?: string;
+};
 
 interface CommentsPanelProps {
   comments?: SidebarCommentItem[];
   loading?: boolean;
+  loadingMore?: boolean;
   error?: string | null;
   total?: number;
+  commentOid?: number;
+  sort?: 0 | 2;
+  onChangeSort?: (sort: 0 | 2) => void;
+  hasMore?: boolean;
+  onLoadMore?: () => void;
+  onEnterThread?: (root: SidebarCommentItem) => void;
+  FollowupListComponent?: React.ComponentType<FollowupListProps>;
   onBack: () => void;
 }
 
 export const CommentsPanel: React.FC<CommentsPanelProps> = ({
   comments,
   loading,
+  loadingMore,
   error,
   total,
+  commentOid,
+  sort,
+  onChangeSort,
+  hasMore,
+  onLoadMore,
+  onEnterThread,
+  FollowupListComponent,
   onBack,
 }) => {
+  const loadMoreLockRef = useRef(false);
+
+  useEffect(() => {
+    if (!loading && !loadingMore) {
+      loadMoreLockRef.current = false;
+    }
+  }, [loading, loadingMore]);
+
+  const handleScroll = useCallback(
+    (e: any) => {
+      if (!onLoadMore) return;
+      if (!hasMore) return;
+      if (loading || loadingMore) return;
+      if (loadMoreLockRef.current) return;
+      const ne = e?.nativeEvent;
+      const layoutH = ne?.layoutMeasurement?.height || 0;
+      const offsetY = ne?.contentOffset?.y || 0;
+      const contentH = ne?.contentSize?.height || 0;
+      if (layoutH + offsetY >= contentH - 120) {
+        loadMoreLockRef.current = true;
+        onLoadMore();
+      }
+    },
+    [hasMore, loading, loadingMore, onLoadMore]
+  );
+
+  const safeComments = useMemo(() => (Array.isArray(comments) ? comments.filter(Boolean) : []), [comments]);
+
+  const renderTextWithAtHighlight = useCallback((text: string, textStyle: any) => {
+    const content = typeof text === 'string' ? text : '';
+    const regex = /@([0-9A-Za-z_\-\u4e00-\u9fa5]+)/g;
+    const parts: React.ReactNode[] = [];
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(content)) !== null) {
+      const start = match.index;
+      const full = match[0];
+      const end = start + full.length;
+      if (start > lastIndex) {
+        parts.push(content.slice(lastIndex, start));
+      }
+      parts.push(
+        <Text key={`at_${start}_${end}`} style={styles.atUserText}>
+          {full}
+        </Text>
+      );
+      lastIndex = end;
+    }
+    if (lastIndex < content.length) {
+      parts.push(content.slice(lastIndex));
+    }
+    return <Text style={textStyle}>{parts}</Text>;
+  }, []);
+
   return (
     <View style={styles.overlay}>
       <View style={styles.header}>
@@ -38,45 +134,127 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
             <Text style={styles.count}>{formatCount(total)}</Text>
           )}
         </View>
-        <Pressable style={styles.sortButton} android_ripple={{ color: 'rgba(0,0,0,0.08)' }}>
-          <Text style={styles.sortText}>排序</Text>
-        </Pressable>
+
+        <View style={styles.sortBar}>
+          <Pressable
+            style={[styles.sortPill, sort === 2 && styles.sortPillActive]}
+            onPress={() => onChangeSort && onChangeSort(2)}
+          >
+            <Text style={[styles.sortPillText, sort === 2 && styles.sortPillTextActive]}>热度</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.sortPill, sort === 0 && styles.sortPillActive]}
+            onPress={() => onChangeSort && onChangeSort(0)}
+          >
+            <Text style={[styles.sortPillText, sort === 0 && styles.sortPillTextActive]}>最新</Text>
+          </Pressable>
+        </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.listContent}>
+      <ScrollView contentContainerStyle={styles.listContent} scrollEventThrottle={16} onScroll={handleScroll}>
         {loading ? (
           <Text style={styles.metaText}>评论加载中...</Text>
         ) : error ? (
           <Text style={styles.metaText}>{error}</Text>
-        ) : !comments || comments.length === 0 ? (
+        ) : safeComments.length === 0 ? (
           <Text style={styles.metaText}>暂无评论</Text>
         ) : (
-          comments.map((c) => (
-            <View key={c.id} style={styles.commentItem}>
-              <Image
-                source={c.avatar ? { uri: c.avatar } : undefined}
-                style={styles.avatar}
-              />
-              <View style={styles.commentBody}>
-                <View style={styles.userRow}>
-                  <Text style={styles.username} numberOfLines={1}>
-                    {c.uname}
-                  </Text>
-                  <Text style={styles.timestamp}>{formatRelativeTime(c.ctime)}</Text>
-                </View>
-                <Text style={styles.text}>{c.message}</Text>
-                <View style={styles.actionsRow}>
-                  <Pressable style={styles.actionButton} android_ripple={{ color: 'rgba(0,0,0,0.06)' }}>
-                    <Text style={styles.actionText}>赞 {formatCount(c.like)}</Text>
-                  </Pressable>
-                  <Pressable style={styles.actionButton} android_ripple={{ color: 'rgba(0,0,0,0.06)' }}>
-                    <Text style={styles.actionText}>回复</Text>
-                  </Pressable>
+          safeComments.map((c) => {
+            const rcount = typeof c?.rcount === 'number' ? c.rcount : 0;
+            const previewReplies = Array.isArray(c?.previewReplies) ? c.previewReplies : [];
+            const repliesToRoot = previewReplies.filter((r) => !r.parentId || r.parentId === c.id);
+            const canEnterThread = rcount > 0 && !!commentOid;
+            const hasMoreReplies = rcount > repliesToRoot.length;
+            const previewAvatars = Array.isArray(c?.previewAvatars) ? c.previewAvatars.filter(Boolean).slice(0, 3) : [];
+            const showSpine = repliesToRoot.length > 0;
+
+            return (
+              <View key={c.id} style={styles.commentBlock}>
+                <View style={styles.rootRow}>
+                  <View style={styles.avatarBox}>
+                    <Image
+                      source={{ uri: c.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg' }}
+                      style={styles.rootAvatar}
+                    />
+                    <View style={[styles.threadSpine, !showSpine && styles.threadSpineHidden]} />
+                  </View>
+
+                  <View style={styles.contentBox}>
+                    <View style={styles.userHeader}>
+                      <Text style={styles.username} numberOfLines={1}>{c.uname}</Text>
+                      <Text style={styles.likeText}>{formatCount(c.like)}</Text>
+                    </View>
+
+                    {renderTextWithAtHighlight(c.message || '', styles.text)}
+
+                    {repliesToRoot.length > 0 && (
+                      <View style={styles.subList}>
+                        {repliesToRoot.map((r) => (
+                          <View key={r.id} style={styles.subItem}>
+                            <Image
+                              source={{ uri: r.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg' }}
+                              style={styles.subAvatar}
+                            />
+                            <View style={styles.subContent}>
+                              <View style={styles.replyMetaRow}>
+                                <Text style={styles.subUserName} numberOfLines={1}>{r.uname}</Text>
+                                {r.replyToName ? (
+                                  <>
+                                    <Text style={styles.replyMetaText}> 回复 </Text>
+                                    <Text style={styles.atUserText}>@{r.replyToName}</Text>
+                                  </>
+                                ) : null}
+                              </View>
+                              {renderTextWithAtHighlight(r.message || '', styles.subText)}
+                              {!!FollowupListComponent && typeof r.rcount === 'number' && r.rcount > 0 && (
+                                <FollowupListComponent
+                                  oid={commentOid}
+                                  rootId={c.id}
+                                  parentId={r.id}
+                                  totalCount={r.rcount}
+                                  prefetch
+                                  rootUname={c.uname}
+                                />
+                              )}
+                            </View>
+                          </View>
+                        ))}
+
+                        {hasMoreReplies && (
+                          <Pressable
+                            style={[styles.moreReplyBtn, !canEnterThread && styles.moreReplyBtnDisabled]}
+                            onPress={() => {
+                              if (!canEnterThread) return;
+                              onEnterThread && onEnterThread({ ...c });
+                            }}
+                          >
+                            <View style={styles.previewAvatars}>
+                              {previewAvatars.map((uri, idx) => (
+                                <Image
+                                  key={`${c.id}_more_${idx}`}
+                                  source={{ uri }}
+                                  style={[styles.previewAvatar, idx > 0 && { marginLeft: -10 }]}
+                                />
+                              ))}
+                              {previewAvatars.length === 0 && (
+                                <View style={[styles.previewAvatar, { backgroundColor: colors.surfaceMuted }]} />
+                              )}
+                            </View>
+                            <Text style={styles.moreReplyText}>
+                              {canEnterThread ? `展开更多 ${formatCount(rcount - repliesToRoot.length)} 条回复 ↓` : '暂无更多回复'}
+                            </Text>
+                          </Pressable>
+                        )}
+                      </View>
+                    )}
+                  </View>
                 </View>
               </View>
-            </View>
-          ))
+            );
+          })
         )}
+
+        {!!loadingMore && <Text style={styles.metaText}>正在加载更多...</Text>}
       </ScrollView>
 
       <View style={styles.bottomBar}>
@@ -127,11 +305,7 @@ function formatRelativeTime(ctime: number): string {
 
 const styles = StyleSheet.create({
   overlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
+    flex: 1,
     backgroundColor: colors.background,
   },
   header: {
@@ -183,6 +357,146 @@ const styles = StyleSheet.create({
   metaText: {
     fontSize: 12,
     color: colors.textSecondary,
+  },
+  sortBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sortPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.surface,
+  },
+  sortPillActive: {
+    backgroundColor: 'rgba(251, 114, 153, 0.15)',
+    borderColor: 'rgba(251, 114, 153, 0.25)',
+  },
+  sortPillText: {
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  sortPillTextActive: {
+    color: colors.textPrimary,
+    fontWeight: '600',
+  },
+  commentBlock: {
+    marginBottom: 10,
+  },
+  rootRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  avatarBox: {
+    width: 36,
+    alignItems: 'center',
+    position: 'relative',
+  },
+  rootAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.surfaceMuted,
+  },
+  threadSpine: {
+    position: 'absolute',
+    top: 36,
+    bottom: 0,
+    width: 2,
+    backgroundColor: colors.borderSoft,
+    borderRadius: 2,
+  },
+  threadSpineHidden: {
+    opacity: 0,
+  },
+  contentBox: {
+    flex: 1,
+    minWidth: 0,
+    paddingBottom: 6,
+  },
+  userHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 2,
+  },
+  likeText: {
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  subList: {
+    marginTop: 8,
+    paddingLeft: 10,
+    borderLeftWidth: 2,
+    borderLeftColor: colors.borderSoft,
+    gap: 10,
+  },
+  subItem: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  subAvatar: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: colors.surfaceMuted,
+  },
+  subContent: {
+    flex: 1,
+    minWidth: 0,
+  },
+  replyMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    marginBottom: 2,
+  },
+  subUserName: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textSecondary,
+  },
+  replyMetaText: {
+    fontSize: 11,
+    color: colors.textSecondary,
+  },
+  atUserText: {
+    fontSize: 12,
+    color: colors.accent,
+  },
+  subText: {
+    fontSize: 13,
+    color: colors.textPrimary,
+  },
+  moreReplyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    marginTop: 2,
+  },
+  moreReplyBtnDisabled: {
+    opacity: 0.6,
+  },
+  previewAvatars: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginRight: 8,
+  },
+  previewAvatar: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.background,
+  },
+  moreReplyText: {
+    fontSize: 12,
+    color: colors.accent,
   },
   commentItem: {
     flexDirection: 'row',

@@ -315,12 +315,6 @@ export const InfoBlock: React.FC<InfoBlockProps> = ({
           </Text>
         )}
       </Pressable>
-
-      <View style={styles.infoActionsRow}>
-        <Pressable style={styles.infoActionButton} onPress={onShowComments} android_ripple={{ color: 'rgba(255,255,255,0.08)' }}>
-          <Text style={styles.infoActionText}>查看评论</Text>
-        </Pressable>
-      </View>
     </View>
   );
 };

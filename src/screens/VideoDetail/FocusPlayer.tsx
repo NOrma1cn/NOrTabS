@@ -18,10 +18,11 @@ interface FocusPlayerProps {
   onReady: () => void;
   onMessage: (data: any) => void;
   onLoadEnd: () => void;
+  refererBvid?: string;
 }
 
 export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
-  ({ playUrl, danmakus, showDanmaku, onReady, onMessage, onLoadEnd }, ref) => {
+  ({ playUrl, danmakus, showDanmaku, onReady, onMessage, onLoadEnd, refererBvid }, ref) => {
     const playerHtml = useMemo(() => {
       if (!playUrl) return null;
       const escapedUrl = playUrl.replace(/"/g, '&quot;');
@@ -32,6 +33,7 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="referrer" content="origin" />
     <script src="https://cdn.jsdelivr.net/npm/flv.js@latest"></script>
     <script src="https://cdn.jsdelivr.net/npm/dashjs@latest/dist/dash.all.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/pixi.js@7.x/dist/browser/pixi.min.js"></script>
@@ -161,6 +163,22 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
         opacity: 1;
       }
 
+      .loading-spinner {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: 44px;
+        height: 44px;
+        border: 4px solid rgba(255,255,255,0.2);
+        border-top-color: #fff;
+        border-radius: 50%;
+        animation: spin 0.8s linear infinite;
+        z-index: 60;
+      }
+      .loading-spinner.hidden { display: none; }
+      @keyframes spin { to { transform: translate(-50%, -50%) rotate(360deg); } }
+
       .ui-overlay {
         position: absolute;
         inset: 0;
@@ -221,22 +239,37 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
       .quality-island-wrapper.open { pointer-events: auto; }
       .quality-island-backdrop { position: absolute; inset: 0; }
       .quality-island-box {
-        position: fixed; top: 24px; left: 50%; transform: translateX(-50%) translateY(10px) scale(0.98);
-        width: 300px; height: 260px; border-radius: 24px;
+        position: absolute;
+        top: 56px; right: 24px; transform: translateY(8px) scale(0.98);
+        width: 320px; max-height: 70vh; border-radius: 16px;
         background: rgba(20,20,20,0.85);
         -webkit-backdrop-filter: blur(24px);
         backdrop-filter: blur(24px);
         border: 1px solid rgba(255,255,255,0.1);
         box-shadow: 0 8px 32px rgba(0,0,0,0.3);
         opacity: 0;
-        transition: opacity .4s cubic-bezier(0.25,0.8,0.25,1), transform .4s cubic-bezier(0.25,0.8,0.25,1);
+        transition: opacity .25s cubic-bezier(0.25,0.8,0.25,1), transform .25s cubic-bezier(0.25,0.8,0.25,1);
         pointer-events: auto;
+        overflow: hidden;
       }
-      .quality-island-wrapper.open .quality-island-box { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+      .quality-island-wrapper.open .quality-island-box { opacity: 1; transform: translateY(0) scale(1); }
 
       .island-content { width: 100%; height: 100%; padding: 20px; display: flex; flex-direction: column; }
       .quality-list { flex: 1; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
       .quality-list::-webkit-scrollbar { display: none; }
+      .dm-settings { border-top: 1px solid rgba(255,255,255,0.08); padding-top: 10px; margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+      .dm-row { display: flex; flex-direction: column; gap: 4px; }
+      .dm-row-header { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: #ccc; }
+      .dm-label { font-size: 12px; color: #eee; }
+      .dm-value { font-size: 11px; color: #aaa; }
+      .dm-slider { width: 100%; }
+      .dm-toggle-row { margin-top: 2px; }
+      .dm-toggle-group { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+      .dm-toggle { border-radius: 999px; border: 1px solid rgba(255,255,255,0.25); padding: 2px 8px; background: transparent; color: #ddd; font-size: 11px; cursor: pointer; }
+      .dm-toggle.active { background: rgba(255,255,255,0.2); color: #fff; border-color: rgba(255,255,255,0.5); }
+      .dm-header { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
+      .dm-header-btn { background: transparent; color: #ddd; font-size: 12px; border: 1px solid rgba(255,255,255,0.25); padding: 6px 10px; border-radius: 8px; cursor: pointer; }
+      .dm-settings.collapsed { display: none; }
       .q-item { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: 8px; cursor: pointer; transition: .2s; color: #fff; }
       .q-item:hover { background: rgba(255,255,255,0.1); }
       .q-item:active { background: rgba(255,255,255,0.15); transform: scale(0.99); }
@@ -589,12 +622,52 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
         <div class="quality-island-box">
           <div class="island-content">
             <div class="quality-list" id="qiList"></div>
+            <div class="dm-header">
+              <div class="dm-label">弹幕设置</div>
+              <button class="dm-header-btn" id="dmSettingsToggleBtn">展开</button>
+            </div>
+            <div class="dm-settings collapsed" id="dmSettings">
+              <div class="dm-row">
+                <div class="dm-row-header">
+                  <span class="dm-label">弹幕透明度</span>
+                  <span class="dm-value" id="dmOpacityLabel">100%</span>
+                </div>
+                <input type="range" min="30" max="100" value="100" id="dmOpacitySlider" class="dm-slider" />
+              </div>
+              <div class="dm-row">
+                <div class="dm-row-header">
+                  <span class="dm-label">弹幕密度</span>
+                  <span class="dm-value" id="dmDensityLabel">默认</span>
+                </div>
+                <input type="range" min="0" max="60" value="0" id="dmDensitySlider" class="dm-slider" />
+              </div>
+              <div class="dm-row">
+                <div class="dm-row-header">
+                  <span class="dm-label">显示区域</span>
+                  <span class="dm-value" id="dmAreaLabel">100%</span>
+                </div>
+                <input type="range" min="50" max="100" value="100" id="dmAreaSlider" class="dm-slider" />
+              </div>
+              <div class="dm-row dm-toggle-row">
+                <div class="dm-row-header">
+                  <span class="dm-label">屏蔽类型</span>
+                  <span class="dm-value"></span>
+                </div>
+                <div class="dm-toggle-group">
+                  <button class="dm-toggle" id="dmBlockScrollBtn">滚动</button>
+                  <button class="dm-toggle" id="dmBlockTopBtn">顶部</button>
+                  <button class="dm-toggle" id="dmBlockBottomBtn">底部</button>
+                  <button class="dm-toggle" id="dmBlockColorBtn">彩色</button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
       <div class="mini-progress"><div class="mini-fill" id="miniFill"></div></div>
       <div class="danmaku-layer" id="danmakuLayer"></div>
+      <div id="loadingSpinner" class="loading-spinner hidden"></div>
 
       <!-- 右上角 Twitch 风格聊天面板 -->
       <div class="chat-container">
@@ -647,6 +720,27 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
         var chatMessages = document.getElementById('chatMessages');
         var chatInput = document.getElementById('chatInput');
         var chatSendBtn = document.getElementById('chatSendBtn');
+        var loadingEl = document.getElementById('loadingSpinner');
+
+        var danmakuConfig = {
+          opacity: 1,
+          area: 1,
+          density: 0,
+          blockScroll: false,
+          blockTop: false,
+          blockBottom: false,
+          blockColor: false
+        };
+        var dmOpacitySlider = null;
+        var dmDensitySlider = null;
+        var dmAreaSlider = null;
+        var dmBlockScrollBtn = null;
+        var dmBlockTopBtn = null;
+        var dmBlockBottomBtn = null;
+        var dmBlockColorBtn = null;
+        var dmOpacityLabel = null;
+        var dmDensityLabel = null;
+        var dmAreaLabel = null;
 
         var isPlaying = false;
         var hideTimer = null;
@@ -750,6 +844,9 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
           }, 800);
         }
 
+        function showLoading() { if (loadingEl) loadingEl.classList.remove('hidden'); }
+        function hideLoading() { if (loadingEl) loadingEl.classList.add('hidden'); }
+
         function scheduleHide() {
           clearTimeout(hideTimer);
           hideTimer = setTimeout(function() {
@@ -788,6 +885,41 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
           });
         }
 
+        var dmSettingsEl = null;
+        var dmSettingsToggleBtn = null;
+        var dmSettingsCollapsed = true;
+        var resDebug = null;
+
+        function qnOrder(q){ q=Number(q||0); if (q>=120) return 0; if (q>=112) return 1; if (q>=80) return 2; if (q>=64) return 3; if (q>=32) return 4; return 5; }
+        function normalizeQualityOptions(opts){
+          var arr = Array.isArray(opts) ? opts.slice() : [];
+          // dedup by qn keep first
+          var seen = {};
+          var out = [];
+          for (var i=0;i<arr.length;i++){ var o=arr[i]||{}; var k=Number(o.qn||o.id||0)||0; if (!seen[k]){ seen[k]=1; out.push({ qn:k, text: o.text || o.name || qnToLabel(k), tag: o.tag }); } }
+          out.sort(function(a,b){ return qnOrder(a.qn) - qnOrder(b.qn); });
+          return out;
+        }
+        function refreshOptionsFromDash(){
+          if (!lastDashVideoList || !Array.isArray(lastDashVideoList)) return;
+          var seen = {};
+          var built = [];
+          for (var i=0;i<lastDashVideoList.length;i++){ var id=Number(lastDashVideoList[i].id||0)||0; if (!seen[id]){ seen[id]=1; built.push({ qn:id, text: qnToLabel(id) }); } }
+          qualityOptions = normalizeQualityOptions(built);
+          renderQualityIsland();
+        }
+
+        function updateDmSettingsCollapse() {
+          if (!dmSettingsEl || !dmSettingsToggleBtn) return;
+          if (dmSettingsCollapsed) {
+            dmSettingsEl.classList.add('collapsed');
+            dmSettingsToggleBtn.textContent = '展开';
+          } else {
+            dmSettingsEl.classList.remove('collapsed');
+            dmSettingsToggleBtn.textContent = '收起';
+          }
+        }
+
         function renderQualityIsland() {
           if (!qiList) return;
           qiList.innerHTML = '';
@@ -796,6 +928,11 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
             for (var i = 0; i < qualityOptions.length; i++) {
               if ((qualityOptions[i].text || '').indexOf(currentQualityLabel) !== -1) { activeQn = qualityOptions[i].qn; break; }
             }
+          }
+          // 若仍未确定，则尝试读取 dash 当前轨的 qn（通过带宽映射）
+          if (!activeQn) {
+            var curQnGuess = getQnForCurrentIndex();
+            if (curQnGuess) { activeQn = curQnGuess; selectedQn = activeQn; }
           }
           for (var i = 0; i < qualityOptions.length; i++) {
             (function(opt){
@@ -816,6 +953,18 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
               row.appendChild(check);
               row.addEventListener('click', function(e){
                 e.stopPropagation();
+                // 先在 WebView 侧即时切换（若 dash 存在），保证观感与调试同步
+                try {
+                  if (dashPlayer && lastDashVideoList && lastDashVideoList.length) {
+                    var idxOpt = getDashIndexForQn(opt.qn);
+                    if (idxOpt >= 0 && dashPlayer.setQualityFor) {
+                      if (dashPlayer.setAutoSwitchQualityFor) dashPlayer.setAutoSwitchQualityFor('video', false);
+                      dashPlayer.setQualityFor('video', idxOpt);
+                      setTimeout(refreshResDebug, 120);
+                    }
+                  }
+                } catch(_) {}
+                // 仍然通知 RN，同步全局状态与后续会话
                 try {
                   if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
                     window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'select_quality', qn: opt.qn }));
@@ -830,17 +979,282 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
           // no auto option
         }
 
+        function openQualityIsland() {
+          renderQualityIsland();
+          dmSettingsCollapsed = true;
+          updateDmSettingsCollapse();
+          if (qiWrap) qiWrap.classList.add('open');
+        }
+
+        function syncDmUIFromConfig() {
+          if (dmOpacitySlider) {
+            var ov = Math.round((danmakuConfig.opacity || 1) * 100);
+            if (!isFinite(ov)) ov = 100;
+            if (ov < 30) ov = 30;
+            if (ov > 100) ov = 100;
+            dmOpacitySlider.value = String(ov);
+            if (dmOpacityLabel) dmOpacityLabel.textContent = ov + '%';
+          }
+          if (dmAreaSlider) {
+            var av = Math.round((danmakuConfig.area || 1) * 100);
+            if (!isFinite(av)) av = 100;
+            if (av < 50) av = 50;
+            if (av > 100) av = 100;
+            dmAreaSlider.value = String(av);
+            if (dmAreaLabel) dmAreaLabel.textContent = av + '%';
+          }
+          if (dmDensitySlider) {
+            var dv = typeof danmakuConfig.density === 'number' ? danmakuConfig.density : 0;
+            if (!isFinite(dv) || dv < 0) dv = 0;
+            if (dv > 60) dv = 60;
+            dmDensitySlider.value = String(dv);
+            if (dmDensityLabel) {
+              dmDensityLabel.textContent = dv === 0 ? '默认' : ('最多 ' + dv + ' 条同屏');
+            }
+          }
+          function applyToggle(btn, on) {
+            if (!btn) return;
+            if (on) btn.classList.add('active'); else btn.classList.remove('active');
+          }
+          applyToggle(dmBlockScrollBtn, !!danmakuConfig.blockScroll);
+          applyToggle(dmBlockTopBtn, !!danmakuConfig.blockTop);
+          applyToggle(dmBlockBottomBtn, !!danmakuConfig.blockBottom);
+          applyToggle(dmBlockColorBtn, !!danmakuConfig.blockColor);
+        }
+
+        function emitDanmakuSettingChange(patch) {
+          if (!patch) patch = {};
+          for (var k in patch) {
+            if (Object.prototype.hasOwnProperty.call(patch, k)) {
+              danmakuConfig[k] = patch[k];
+            }
+          }
+          syncDmUIFromConfig();
+          try {
+            if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+              window.ReactNativeWebView.postMessage(JSON.stringify({
+                type: 'danmaku_setting_change',
+                payload: patch
+              }));
+            }
+          } catch (e) {}
+        }
+
+        function initDanmakuSettingsUI() {
+          dmOpacitySlider = document.getElementById('dmOpacitySlider');
+          dmDensitySlider = document.getElementById('dmDensitySlider');
+          dmAreaSlider = document.getElementById('dmAreaSlider');
+          dmBlockScrollBtn = document.getElementById('dmBlockScrollBtn');
+          dmBlockTopBtn = document.getElementById('dmBlockTopBtn');
+          dmBlockBottomBtn = document.getElementById('dmBlockBottomBtn');
+          dmBlockColorBtn = document.getElementById('dmBlockColorBtn');
+          dmOpacityLabel = document.getElementById('dmOpacityLabel');
+          dmDensityLabel = document.getElementById('dmDensityLabel');
+          dmAreaLabel = document.getElementById('dmAreaLabel');
+          dmSettingsEl = document.getElementById('dmSettings');
+          dmSettingsToggleBtn = document.getElementById('dmSettingsToggleBtn');
+
+          syncDmUIFromConfig();
+          updateDmSettingsCollapse();
+
+          if (dmSettingsToggleBtn) {
+            dmSettingsToggleBtn.addEventListener('click', function(e){
+              e.stopPropagation();
+              dmSettingsCollapsed = !dmSettingsCollapsed;
+              updateDmSettingsCollapse();
+            });
+          }
+
+          if (dmOpacitySlider) {
+            dmOpacitySlider.addEventListener('input', function(e) {
+              e.stopPropagation();
+              var v = Number(dmOpacitySlider.value || 100);
+              if (!isFinite(v)) v = 100;
+              if (v < 30) v = 30;
+              if (v > 100) v = 100;
+              var alpha = v / 100;
+              emitDanmakuSettingChange({ opacity: alpha });
+            });
+          }
+
+          if (dmAreaSlider) {
+            dmAreaSlider.addEventListener('input', function(e) {
+              e.stopPropagation();
+              var v = Number(dmAreaSlider.value || 100);
+              if (!isFinite(v)) v = 100;
+              if (v < 50) v = 50;
+              if (v > 100) v = 100;
+              var area = v / 100;
+              emitDanmakuSettingChange({ area: area });
+            });
+          }
+
+          if (dmDensitySlider) {
+            dmDensitySlider.addEventListener('input', function(e) {
+              e.stopPropagation();
+              var v = Number(dmDensitySlider.value || 0);
+              if (!isFinite(v) || v < 0) v = 0;
+              if (v > 60) v = 60;
+              emitDanmakuSettingChange({ density: v });
+            });
+          }
+
+          function bindToggle(btn, key) {
+            if (!btn) return;
+            btn.addEventListener('click', function(e) {
+              e.stopPropagation();
+              var next = !danmakuConfig[key];
+              var patch = {};
+              patch[key] = next;
+              emitDanmakuSettingChange(patch);
+            });
+          }
+
+          bindToggle(dmBlockScrollBtn, 'blockScroll');
+          bindToggle(dmBlockTopBtn, 'blockTop');
+          bindToggle(dmBlockBottomBtn, 'blockBottom');
+          bindToggle(dmBlockColorBtn, 'blockColor');
+        }
+
+        initDanmakuSettingsUI();
+
+        function qnToLabel(id) {
+          id = Number(id||0) || 0;
+          if (id >= 120) return '4K 超清';
+          if (id >= 112) return '1080P+ 60帧';
+          if (id >= 80) return '1080P 高清';
+          if (id >= 64) return '720P';
+          if (id >= 32) return '480P';
+          return '360P';
+        }
+
+        function heightToQn(h) {
+          h = Number(h||0) || 0;
+          if (h >= 2000) return 120;
+          if (h >= 1080) return 80;
+          if (h >= 720) return 64;
+          if (h >= 480) return 32;
+          return 16;
+        }
+
+        function refreshResDebug() {
+          if (!resDebug) return;
+          var vw = 0, vh = 0; var curQn = null; var idxCur = null; var curBw = null;
+          try {
+            if (dashPlayer && lastDashVideoList) {
+              var infos = (dashPlayer.getBitrateInfoListFor && dashPlayer.getBitrateInfoListFor('video')) || [];
+              var idxq = dashPlayer.getQualityFor && dashPlayer.getQualityFor('video');
+              if (typeof idxq === 'number' && idxq >= 0 && idxq < infos.length) {
+                curBw = Number(infos[idxq].bitrate || 0) || 0;
+                idxCur = idxq;
+                // 在 lastDashVideoList 中找带宽最接近的表示
+                var pick = null, bestDiff = 1e15;
+                for (var li=0; li<lastDashVideoList.length; li++) {
+                  var rep = lastDashVideoList[li] || {};
+                  var bw = Number(rep.bandwidth || 0) || 0;
+                  var d = Math.abs(bw - curBw);
+                  if (d < bestDiff) { bestDiff = d; pick = rep; }
+                }
+                if (pick) {
+                  vw = Number(pick.width || 0) || 0;
+                  vh = Number(pick.height || 0) || 0;
+                  curQn = Number(pick.id || 0) || null;
+                }
+              }
+            }
+          } catch (e) {}
+          if (!(vw && vh)) {
+            vw = Number(video.videoWidth || 0) || 0;
+            vh = Number(video.videoHeight || 0) || 0;
+          }
+          var text = (vw>0 && vh>0) ? (vw + 'x' + vh) : '--';
+          if (curQn) {
+            text += ' • ' + qnToLabel(curQn);
+          }
+          if (idxCur != null) {
+            text += ' • idx ' + idxCur;
+          }
+          if (curQn) {
+            text += ' • id ' + curQn;
+          }
+          if (curBw) {
+            text += ' • ' + Math.round(curBw/1000) + 'kbps';
+          }
+          resDebug.textContent = text;
+        }
+
+        function debugLogState(tag) {
+          try {
+            var info = { tag: String(tag||'') };
+            var idx = null, qn = null, vw = null, vh = null, bw = null;
+            if (dashPlayer) {
+              var infos = (dashPlayer.getBitrateInfoListFor && dashPlayer.getBitrateInfoListFor('video')) || [];
+              var i = dashPlayer.getQualityFor && dashPlayer.getQualityFor('video');
+              if (typeof i === 'number') idx = i;
+              if (typeof i === 'number' && i >= 0 && i < infos.length) {
+                bw = Number(infos[i].bitrate || 0) || 0;
+              }
+              var guessQn = getQnForCurrentIndex();
+              if (guessQn) qn = guessQn;
+            }
+            vw = Number(video && video.videoWidth || 0) || 0;
+            vh = Number(video && video.videoHeight || 0) || 0;
+            var options = [];
+            if (Array.isArray(lastDashVideoList)) {
+              for (var k=0;k<lastDashVideoList.length;k++) {
+                var r = lastDashVideoList[k] || {};
+                options.push({ i:k, id: r.id, w: r.width, h: r.height, kbps: r.bandwidth ? Math.round(r.bandwidth/1000) : null });
+              }
+            }
+            info['idx'] = idx; info['id'] = qn; info['videoWH'] = vw + 'x' + vh; info['kbps'] = bw ? Math.round(bw/1000) : null; info['options'] = options;
+            try { console.log('[DASH_DEBUG]', info); } catch(e) {}
+            try {
+              if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+                window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'debug', payload: info }));
+              }
+            } catch(e) {}
+          } catch(e) {}
+        }
+
         if (qualityIconBtn) {
           qualityIconBtn.addEventListener('click', function(e) {
             e.stopPropagation();
-            if (qiWrap) {
-              renderQualityIsland();
-              qiWrap.classList.add('open');
-            }
+            openQualityIsland();
           });
         }
         if (qiBackdrop) {
           qiBackdrop.addEventListener('click', function(){ if (qiWrap) qiWrap.classList.remove('open'); });
+        }
+        var qiBox = document.querySelector('.quality-island-box');
+        if (qiBox) {
+          ['click','mousedown','mouseup','touchstart','touchend','touchmove'].forEach(function(evName){
+            qiBox.addEventListener(evName, function(ev){ ev.stopPropagation(); });
+          });
+        }
+
+        // 刷新实际分辨率显示
+        video.addEventListener('loadedmetadata', refreshResDebug);
+        video.addEventListener('timeupdate', function(){
+          if ((video.currentTime||0) % 1 < 0.05) refreshResDebug();
+        });
+        try { setInterval(refreshResDebug, 1500); } catch(e) {}
+        
+
+        function notifyActualQuality(tag) {
+          try {
+            var qn = null;
+            if (dashPlayer && lastDashVideoList) {
+              qn = getQnForCurrentIndex();
+            }
+            if (!qn) {
+              var vh = Number(video && video.videoHeight || 0) || 0;
+              qn = heightToQn(vh);
+            }
+            if (qn) {
+              selectedQn = qn;
+              try { if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'quality_actual', qn: qn, tag: tag })); } } catch(e) {}
+            }
+          } catch(e) {}
         }
 
         function startDrag(e) {
@@ -1018,14 +1432,90 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
         }
 
         // 监听来自 RN 的消息，更新清晰度标签
-        // DASH support: build a minimal MPD from Bilibili dash JSON
+        // DASH support helpers: select preferred codec family to avoid mixed-codec AdaptationSet
+        function _codecFamily(codecs) {
+          var c = String(codecs || '').toLowerCase();
+          if (c.indexOf('avc') !== -1) return 'avc';
+          if (c.indexOf('hvc') !== -1 || c.indexOf('hevc') !== -1 || c.indexOf('hev1') !== -1 || c.indexOf('h265') !== -1) return 'hevc';
+          if (c.indexOf('av01') !== -1 || c.indexOf('av1') !== -1) return 'av1';
+          return 'other';
+        }
+        function _familyPref(f) { if (f === 'avc') return 0; if (f === 'hevc') return 1; if (f === 'av1') return 2; return 3; }
+        function filterPreferredVideoList(list) {
+          var arr = Array.isArray(list) ? list.slice() : [];
+          // 仅保留带有明确 codecs 的条目
+          arr = arr.filter(function(x){ return x && typeof x.codecs === 'string' && x.codecs; });
+          if (!arr.length) return arr;
+          // 先按族分组，再在族内按“完全相同的 codecs 字符串”分组，挑出 max 带宽最高的 codecs 组
+          var famBuckets = {};
+          for (var i=0;i<arr.length;i++){
+            var it = arr[i];
+            var fam = _codecFamily(it.codecs);
+            (famBuckets[fam]||(famBuckets[fam]=[])).push(it);
+          }
+          var fams = Object.keys(famBuckets).sort(function(a,b){ return _familyPref(a)-_familyPref(b); });
+          var bestGroup = [];
+          var bestFamIdx = 999;
+          var bestFamMax = -1;
+          for (var fi=0; fi<fams.length; fi++){
+            var fam = fams[fi];
+            var listInFam = famBuckets[fam];
+            // codecs 精确分组
+            var codecMap = {};
+            for (var j=0;j<listInFam.length;j++){
+              var cstr = String(listInFam[j].codecs||'');
+              (codecMap[cstr]||(codecMap[cstr]=[])).push(listInFam[j]);
+            }
+            var keys = Object.keys(codecMap);
+            // 计算每个 codecs 组的最大带宽
+            var pick = null; var pickMax = -1;
+            for (var k=0;k<keys.length;k++){
+              var g = codecMap[keys[k]];
+              var mx = -1;
+              for (var t=0;t<g.length;t++){ var bw = Number(g[t].bandwidth||0)||0; if (bw>mx) mx=bw; }
+              if (mx>pickMax){ pickMax=mx; pick=g; }
+            }
+            if (pick && (fi<bestFamIdx || (fi===bestFamIdx && pickMax>bestFamMax))){
+              bestFamIdx = fi; bestFamMax = pickMax; bestGroup = pick;
+            }
+          }
+          // 保持返回的原始 codecs 字符串，不做转换，避免与初始化段不一致
+          bestGroup.sort(function(a,b){ return (Number(b.bandwidth||0)||0) - (Number(a.bandwidth||0)||0); });
+          return bestGroup;
+        }
+        function filterPreferredAudioList(list) {
+          var arr = Array.isArray(list) ? list.slice() : [];
+          // 仅保留有明确 codecs 的条目
+          arr = arr.filter(function(x){ return x && typeof x.codecs === 'string' && x.codecs; });
+          if (!arr.length) return arr;
+          // 先优先 mp4a 族，再回退其它；在选定族内，确保所有条目 codecs 字符串完全一致
+          var aac = arr.filter(function(x){ return String(x.codecs||'').toLowerCase().indexOf('mp4a')!==-1; });
+          var pool = aac.length ? aac : arr;
+          var codecMap = {};
+          for (var i=0;i<pool.length;i++){ var c=String(pool[i].codecs||''); (codecMap[c]||(codecMap[c]=[])).push(pool[i]); }
+          var keys = Object.keys(codecMap);
+          var best = null; var bestMax=-1;
+          for (var k=0;k<keys.length;k++){
+            var g = codecMap[keys[k]];
+            var mx=-1; for (var t=0;t<g.length;t++){ var bw=Number(g[t].bandwidth||0)||0; if (bw>mx) mx=bw; }
+            if (mx>bestMax){ bestMax=mx; best=g; }
+          }
+          best.sort(function(a,b){ return (Number(b.bandwidth||0)||0) - (Number(a.bandwidth||0)||0); });
+          return best;
+        }
+
+        // DASH support: build a minimal MPD from Bilibili dash JSON（单一编解码族，避免 MSE codec mismatch）
         function buildMPDFromDash(dash) {
           if (!dash) return '';
-          var videoList = Array.isArray(dash.video) ? dash.video : [];
-          var audioList = Array.isArray(dash.audio) ? dash.audio : [];
+          var videoList = filterPreferredVideoList(dash.video);
+          var audioList = filterPreferredAudioList(dash.audio);
           var mpd = [];
           mpd.push('<?xml version="1.0" encoding="UTF-8"?>');
-          mpd.push('<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1.5S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011" mediaPresentationDuration="PT0H30M0.00S">');
+          var dur = Number(dash.duration || 0) || 0;
+          var minbt = Number(dash.minBufferTime || 1.5) || 1.5;
+          var durIso = dur > 0 ? ('PT' + dur.toFixed(2) + 'S') : 'PT0H30M0.00S';
+          var minBufStr = 'PT' + minbt.toFixed(2) + 'S';
+          mpd.push('<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="'+minBufStr+'" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011" mediaPresentationDuration="'+durIso+'">');
           mpd.push('<Period>');
           if (videoList.length) {
             mpd.push('<AdaptationSet mimeType="video/mp4" contentType="video">');
@@ -1036,8 +1526,19 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
               var h = v.height || 0;
               var codecs = v.codecs || 'avc1.640028';
               var base = (v.baseUrl || v.base_url || '').replace(/&/g,'&amp;');
+              var seg = v.SegmentBase || v.segmentBase || v.segment_base || {};
+              var initRange = (seg.Initialization && (seg.Initialization.range || seg.Initialization)) || '';
+              var indexRange = seg.indexRange || seg.index_range || '';
               mpd.push('<Representation id="v'+i+'" bandwidth="'+bw+'" width="'+w+'" height="'+h+'" codecs="'+codecs+'">');
               mpd.push('<BaseURL>'+ base +'</BaseURL>');
+              if (indexRange || initRange) {
+                var segBase = '<SegmentBase';
+                if (indexRange) segBase += ' indexRange="'+String(indexRange)+'"';
+                segBase += '>';
+                mpd.push(segBase);
+                if (initRange) mpd.push('<Initialization range="'+String(initRange)+'"/>' );
+                mpd.push('</SegmentBase>');
+              }
               mpd.push('</Representation>');
             }
             mpd.push('</AdaptationSet>');
@@ -1049,8 +1550,19 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
               var abw = a.bandwidth || 0;
               var acodecs = a.codecs || 'mp4a.40.2';
               var abase = (a.baseUrl || a.base_url || '').replace(/&/g,'&amp;');
+              var aseg = a.SegmentBase || a.segmentBase || a.segment_base || {};
+              var ainitRange = (aseg.Initialization && (aseg.Initialization.range || aseg.Initialization)) || '';
+              var aindexRange = aseg.indexRange || aseg.index_range || '';
               mpd.push('<Representation id="a'+j+'" bandwidth="'+abw+'" codecs="'+acodecs+'">');
               mpd.push('<BaseURL>'+ abase +'</BaseURL>');
+              if (aindexRange || ainitRange) {
+                var aSegBase = '<SegmentBase';
+                if (aindexRange) aSegBase += ' indexRange="'+String(aindexRange)+'"';
+                aSegBase += '>';
+                mpd.push(aSegBase);
+                if (ainitRange) mpd.push('<Initialization range="'+String(ainitRange)+'"/>' );
+                mpd.push('</SegmentBase>');
+              }
               mpd.push('</Representation>');
             }
             mpd.push('</AdaptationSet>');
@@ -1061,15 +1573,148 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
         }
 
         var dashPlayer = null;
-        var lastDashVideoList = null;
+        var lastDashVideoList = null; // filtered list used to build MPD
+        var lastDashRaw = null;       // original dash json from API
+        var lastDashDesiredQn = null; // desired qn passed from RN
+        function getDashIndexForQn(qn) {
+          try {
+            if (!dashPlayer || !lastDashVideoList) return -1;
+            // 在相同 qn 中优先选择 AVC 轨，次选 HEVC，再选 AV1；同类按带宽最高
+            var cands = [];
+            for (var i=0;i<lastDashVideoList.length;i++) {
+              var rep = lastDashVideoList[i];
+              if (Number(rep.id||0) === Number(qn)) cands.push(rep);
+            }
+            if (!cands.length) return -1;
+            cands.sort(function(a,b){
+              function pref(v){ var c = String(v && v.codecs || '').toLowerCase(); if (c.indexOf('avc')!==-1) return 0; if (c.indexOf('hvc')!==-1||c.indexOf('hevc')!==-1||c.indexOf('hev1')!==-1) return 1; if (c.indexOf('av01')!==-1||c.indexOf('av1')!==-1) return 2; return 3; }
+              var pa = pref(a) - pref(b); if (pa!==0) return pa; return (Number(b.bandwidth||0)||0) - (Number(a.bandwidth||0)||0);
+            });
+            var target = cands[0];
+            var bw = Number(target.bandwidth || 0) || 0;
+            var infos = (dashPlayer.getBitrateInfoListFor && dashPlayer.getBitrateInfoListFor('video')) || [];
+            var idx = -1, bestDiff = 1e15;
+            for (var j=0;j<infos.length;j++) {
+              var b = Number(infos[j].bitrate || 0) || 0;
+              var d = Math.abs(b - bw);
+              if (d < bestDiff) { bestDiff = d; idx = j; }
+            }
+            return idx;
+          } catch(e) { return -1; }
+        }
+        function getQnForCurrentIndex() {
+          try {
+            if (!dashPlayer || !lastDashVideoList) return null;
+            var infos = (dashPlayer.getBitrateInfoListFor && dashPlayer.getBitrateInfoListFor('video')) || [];
+            var idx = dashPlayer.getQualityFor && dashPlayer.getQualityFor('video');
+            if (typeof idx !== 'number' || idx < 0 || idx >= infos.length) return null;
+            var curBw = Number(infos[idx].bitrate || 0) || 0;
+            // 找最接近带宽的条目
+            var pick = null, bestDiff = 1e15;
+            for (var i=0;i<lastDashVideoList.length;i++) {
+              var b = Number(lastDashVideoList[i].bandwidth || 0) || 0;
+              var d = Math.abs(b - curBw);
+              if (d < bestDiff) { bestDiff = d; pick = lastDashVideoList[i]; }
+            }
+            return pick ? Number(pick.id || 0) || null : null;
+          } catch(e) { return null; }
+        }
         function initDash(xmlString, startTime) {
           if (!window.dashjs || !video) return;
           try { if (dashPlayer && dashPlayer.reset) { dashPlayer.reset(); dashPlayer = null; } } catch(e) {}
           var blob = new Blob([xmlString], { type: 'application/dash+xml' });
           var url = URL.createObjectURL(blob);
           dashPlayer = window.dashjs.MediaPlayer().create();
+          // 先关闭 ABR，再初始化，确保不被自动切换干扰
+          dashPlayer.updateSettings({
+            'xhr': { 'withCredentials': true },
+            'streaming': {
+              'abr': { 'autoSwitchBitrate': { 'video': false } },
+              'fastSwitchEnabled': true,
+              'buffer': {
+                'stableBufferTime': 12,
+                'bufferTimeAtTopQuality': 20,
+                'bufferTimeAtTopQualityLongForm': 60
+              }
+            }
+          });
+          try { video.pause(); video.removeAttribute('src'); video.load(); } catch(e) {}
           dashPlayer.initialize(video, url, false);
-          dashPlayer.updateSettings({ 'streaming': { 'abr': { 'autoSwitchBitrate': { 'video': false } } } });
+          try { if (dashPlayer.setAutoSwitchQualityFor) dashPlayer.setAutoSwitchQualityFor('video', false); } catch(e) {}
+          try {
+            var evs = window.dashjs && window.dashjs.MediaPlayer && window.dashjs.MediaPlayer.events;
+            if (dashPlayer && evs) {
+              dashPlayer.on(evs.QUALITY_CHANGE_RENDERED, function(){ setTimeout(function(){ refreshResDebug(); notifyActualQuality('dash_rendered'); }, 50); });
+              dashPlayer.on(evs.QUALITY_CHANGE_REQUESTED, function(){ setTimeout(function(){ refreshResDebug(); notifyActualQuality('dash_requested'); }, 50); });
+              dashPlayer.on(evs.STREAM_INITIALIZED, function(){ setTimeout(function(){ refreshResDebug(); notifyActualQuality('dash_init'); }, 100); });
+              dashPlayer.on(evs.BUFFER_LEVEL_STATE_CHANGED, function(e){ try { if (e && e.mediaType === 'video') { if (e.state === 'BUFFER_EMPTY') { showLoading(); } else if (e.state === 'BUFFER_LOADED') { hideLoading(); } } } catch(_) {} });
+              dashPlayer.on(evs.PLAYBACK_STALLED, function(){ showLoading(); });
+              dashPlayer.on(evs.PLAYBACK_PLAYING, function(){ hideLoading(); });
+              // 详细错误与片段加载失败日志
+              dashPlayer.on(evs.ERROR, function(e){
+                try {
+                  var payload = { dash_error: true };
+                  try { payload['code'] = e && e.error && e.error.code; } catch(_) {}
+                  try { payload['msg'] = e && e.error && e.error.message; } catch(_) {}
+                  try { payload['status'] = e && e.error && e.error.data && e.error.data.response && e.error.data.response.status; } catch(_) {}
+                  try { payload['url'] = e && e.error && e.error.data && e.error.data.request && e.error.data.request.url; } catch(_) {}
+                  if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+                    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'debug', payload: payload }));
+                  }
+                } catch(_) {}
+                // 针对 SourceBuffer codecs 不匹配，降级为“单表示 MPD”以避免混编解码不一致
+                try {
+                  var msg = (e && e.error && e.error.message) ? String(e.error.message) : '';
+                  if (msg && (msg.indexOf('SourceBuffer codecs') !== -1 || msg.indexOf('codecs') !== -1 || msg.indexOf('CHUNK_DEMUXER_ERROR_APPEND_FAILED') !== -1)) {
+                    if (lastDashRaw && lastDashVideoList && lastDashVideoList.length) {
+                      var ct = Number(video.currentTime || 0) || 0;
+                      // 选择当前 qn 对应的最佳表示，否则用 filtered 列表首个
+                      var chosenIdx = (typeof lastDashDesiredQn === 'number') ? getDashIndexForQn(lastDashDesiredQn) : 0;
+                      if (!(typeof chosenIdx === 'number' && chosenIdx >= 0)) chosenIdx = 0;
+                      var rep = lastDashVideoList[chosenIdx] || lastDashVideoList[0];
+                      // 优先整个 AVC 组（若存在），否则以被选表示的 codecs 为锚组装同一 codecs 组
+                      var sameCodecVideos = [];
+                      try {
+                        var allVideos = Array.isArray(lastDashRaw.video) ? lastDashRaw.video : [];
+                        var avcCodecs = null;
+                        // 找到 AVC 的某个 codecs 字符串（完全匹配）
+                        for (var av=0; av<allVideos.length; av++) {
+                          var c0 = String(allVideos[av] && allVideos[av].codecs || '').toLowerCase();
+                          if (c0.indexOf('avc') !== -1) { avcCodecs = String(allVideos[av].codecs||''); break; }
+                        }
+                        var targetCodecs = avcCodecs || String(rep && rep.codecs || '');
+                        for (var sv=0; sv<allVideos.length; sv++) {
+                          var v0 = allVideos[sv] || {};
+                          if (String(v0.codecs||'') === targetCodecs) {
+                            sameCodecVideos.push({ id: v0.id, bandwidth: v0.bandwidth, width: v0.width, height: v0.height, codecs: v0.codecs, baseUrl: v0.baseUrl || v0.base_url, SegmentBase: v0.SegmentBase || v0.segmentBase || v0.segment_base });
+                          }
+                        }
+                        sameCodecVideos.sort(function(a,b){ return (Number(b.bandwidth||0)||0) - (Number(a.bandwidth||0)||0); });
+                      } catch(_) {}
+                      if (!sameCodecVideos.length && rep) {
+                        sameCodecVideos = [ { id: rep.id, bandwidth: rep.bandwidth, width: rep.width, height: rep.height, codecs: rep.codecs, baseUrl: rep.baseUrl || rep.base_url, SegmentBase: rep.SegmentBase || rep.segmentBase || rep.segment_base } ];
+                      }
+                      var singleAudioList = filterPreferredAudioList(lastDashRaw.audio);
+                      var xml2 = buildMPDFromDash({ video: sameCodecVideos, audio: singleAudioList, duration: lastDashRaw.duration, minBufferTime: lastDashRaw.minBufferTime });
+                      try { if (dashPlayer && dashPlayer.reset) dashPlayer.reset(); } catch(_) {}
+                      initDash(xml2, ct);
+                      lastDashVideoList = sameCodecVideos;
+                      try { console.log('[WV] dash_fallback_single_rep'); } catch(_) {}
+                      refreshOptionsFromDash();
+                      try {
+                        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+                          window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'dash_fatal', reason: 'codec_mismatch_single_rep_applied' }));
+                        }
+                      } catch(_) {}
+                    }
+                  }
+                } catch(_) {}
+              });
+              if (evs.FRAGMENT_LOADING_COMPLETED) {
+                dashPlayer.on(evs.FRAGMENT_LOADING_COMPLETED, function(e){ hideLoading(); });
+              }
+            }
+          } catch(e) {}
           if (typeof startTime === 'number' && startTime > 0) {
             dashPlayer.seek(startTime);
           }
@@ -1089,43 +1734,91 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
               if (matched) selectedQn = matched.qn;
               renderQualityIsland();
             } else if (data.type === 'quality_options') {
-              qualityOptions = Array.isArray(data.payload) ? data.payload : [];
+              var incoming = Array.isArray(data.payload) ? data.payload : [];
+              // 如果已有 dash 过滤列表，仅保留可用 qn；否则先做去重与排序
+              if (lastDashVideoList && Array.isArray(lastDashVideoList) && lastDashVideoList.length){
+                var avail = {}; for (var i=0;i<lastDashVideoList.length;i++){ var id=Number(lastDashVideoList[i].id||0)||0; avail[id]=1; }
+                incoming = (incoming||[]).filter(function(o){ var k=Number(o.qn||o.id||0)||0; return !!avail[k]; });
+              }
+              qualityOptions = normalizeQualityOptions(incoming);
               renderQualityIsland();
+              try { console.log('[WV] quality_options', Array.isArray(qualityOptions) ? qualityOptions.length : 0, qualityOptions); } catch(e) {}
+            } else if (data.type === 'danmaku_config') {
+              var cfg = data.payload || {};
+              if (typeof cfg.opacity === 'number') danmakuConfig.opacity = cfg.opacity;
+              if (typeof cfg.area === 'number') danmakuConfig.area = cfg.area;
+              if (typeof cfg.density === 'number') danmakuConfig.density = cfg.density;
+              if (typeof cfg.blockScroll === 'boolean') danmakuConfig.blockScroll = cfg.blockScroll;
+              if (typeof cfg.blockTop === 'boolean') danmakuConfig.blockTop = cfg.blockTop;
+              if (typeof cfg.blockBottom === 'boolean') danmakuConfig.blockBottom = cfg.blockBottom;
+              if (typeof cfg.blockColor === 'boolean') danmakuConfig.blockColor = cfg.blockColor;
+              syncDmUIFromConfig();
             } else if (data.type === 'switch_url') {
               var nu = data.url || '';
               var tt = Number(data.time || 0) || 0;
+              try { console.log('[WV] switch_url', { time: tt, hasUrl: !!nu }); } catch(e) {}
               switchToUrl(nu, tt);
             } else if (data.type === 'dash_sources') {
               // payload: { dash: { video:[], audio:[] }, time?: number, qn?: number }
               var dash = data.payload && (data.payload.dash || data.payload);
               var desiredQn = (data.payload && data.payload.qn) || null;
               if (dash) {
-                var xml = buildMPDFromDash(dash);
+                // 先过滤出单一编码族，保持与 MPD 一致
+                var filteredVideos = filterPreferredVideoList(dash.video);
+                var xml = buildMPDFromDash({ video: filteredVideos, audio: filterPreferredAudioList(dash.audio), duration: dash.duration, minBufferTime: dash.minBufferTime });
                 initDash(xml, Number(data.payload && data.payload.time || 0) || 0);
-                lastDashVideoList = Array.isArray(dash.video) ? dash.video : null;
+                lastDashVideoList = Array.isArray(filteredVideos) ? filteredVideos : null;
+                lastDashRaw = dash;
+                lastDashDesiredQn = desiredQn;
+                // 以实际可用轨刷新质量选项，避免展示不可用项
+                refreshOptionsFromDash();
+                try { console.log('[WV] dash_sources', { v: (dash.video||[]).length, a: (dash.audio||[]).length }); } catch(e) {}
                 if (desiredQn && Array.isArray(dash.video) && dash.video.length && dashPlayer) {
-                  var idx = -1;
-                  for (var i=0;i<dash.video.length;i++) {
-                    if (dash.video[i] && Number(dash.video[i].id||0) === Number(desiredQn)) { idx = i; break; }
-                  }
+                  var idx = getDashIndexForQn(desiredQn);
                   if (idx >= 0) {
                     setTimeout(function(){
-                      try { if (dashPlayer && dashPlayer.setQualityFor) dashPlayer.setQualityFor('video', idx, true); } catch(e) {}
-                    }, 100);
+                      try {
+                        if (dashPlayer && dashPlayer.setQualityFor) {
+                          if (dashPlayer.setAutoSwitchQualityFor) dashPlayer.setAutoSwitchQualityFor('video', false);
+                          dashPlayer.setQualityFor('video', idx);
+                          refreshResDebug();
+                          notifyActualQuality('dash_select_apply');
+                        }
+                      } catch(e) {}
+                    }, 150);
                   }
                 }
               }
             } else if (data.type === 'set_dash_quality') {
               var qn = Number(data.qn || 0) || 0;
               if (dashPlayer && lastDashVideoList && lastDashVideoList.length) {
-                var idx2 = -1;
-                for (var k=0;k<lastDashVideoList.length;k++) {
-                  if (lastDashVideoList[k] && Number(lastDashVideoList[k].id||0) === qn) { idx2 = k; break; }
-                }
+                var idx2 = getDashIndexForQn(qn);
+                try { console.log('[WV] set_dash_quality', { qn: qn, idx: idx2 }); } catch(e) {}
                 if (idx2 >= 0) {
-                  try { dashPlayer.setQualityFor('video', idx2, true); } catch(e) {}
+                  try {
+                    if (dashPlayer.setAutoSwitchQualityFor) dashPlayer.setAutoSwitchQualityFor('video', false);
+                    dashPlayer.setQualityFor('video', idx2);
+                    setTimeout(function(){ refreshResDebug(); notifyActualQuality('dash_set_quality'); }, 200);
+                  } catch(e) {}
                 }
               }
+            } else if (data.type === 'pause_video') {
+              try { video && video.pause && video.pause(); } catch(e) {}
+            } else if (data.type === 'play_video') {
+              try {
+                if (video && video.play) {
+                  var p = video.play();
+                  if (p && p.catch) p.catch(function(){});
+                }
+              } catch(e) {}
+            } else if (data.type === 'set_video_muted') {
+              try {
+                var m = !!(data.muted);
+                if (video) {
+                  video.muted = m;
+                  if (m) { try { video.volume = 0; } catch(_) {} } else { try { video.volume = 1; } catch(_) {} }
+                }
+              } catch(e) {}
             }
           } catch (e) {}
         });
@@ -1360,6 +2053,10 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
             }
           } catch (e) {}
         });
+        video.addEventListener('waiting', function(){ showLoading(); });
+        video.addEventListener('seeking', function(){ showLoading(); });
+        video.addEventListener('playing', function(){ hideLoading(); });
+        video.addEventListener('canplay', function(){ hideLoading(); });
 
         var flvPlayer = null;
         var isFlv = url.indexOf('.flv') !== -1;
@@ -1496,12 +2193,17 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
       [onReady, onMessage]
     );
 
+    const webBaseUrl = useMemo(() => {
+      const b = (refererBvid || '').trim();
+      return b ? `https://www.bilibili.com/video/${b}` : 'https://www.bilibili.com';
+    }, [refererBvid]);
+
     return (
       <View style={styles.container}>
         {playerHtml ? (
           <WebView
             ref={ref}
-            source={{ html: playerHtml, baseUrl: 'https://www.bilibili.com' }}
+            source={{ html: playerHtml, baseUrl: webBaseUrl }}
             style={styles.webview}
             allowsFullscreenVideo
             mediaPlaybackRequiresUserAction={false}
@@ -1509,6 +2211,9 @@ export const FocusPlayer = React.forwardRef<WebView, FocusPlayerProps>(
             onMessage={handleWebMessage}
             nestedScrollEnabled={false}
             bounces={false}
+            userAgent={
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0 Safari/537.36'
+            }
             onLoadEnd={onLoadEnd}
           />
         ) : (
