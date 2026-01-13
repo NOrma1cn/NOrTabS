@@ -1,0 +1,35 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npx tsc:*)",
+      "Bash(npx expo-doctor:*)",
+      "Bash(npm ls:*)",
+      "mcp__web-reader__webReader",
+      "WebSearch",
+      "Bash(curl:*)",
+      "Bash(npx tsx:*)",
+      "Bash(node:*)",
+      "Bash(powershell:*)",
+      "Bash(npm run start)",
+      "Bash(ls:*)",
+      "mcp__web-search-prime__webSearchPrime",
+      "mcp__tavily-http__tavily_extract",
+      "mcp__tavily-http__tavily_crawl",
+      "Bash(tree -L 3 -I 'node_modules' ./src)",
+      "Bash(git checkout:*)",
+      "WebFetch(domain:socialsisteryi.github.io)",
+      "mcp__tavily-http__tavily_search",
+      "Bash(npm install:*)",
+      "Bash(npx expo start:*)",
+      "Bash(npm start)",
+      "mcp__tavily-http__tavily_map",
+      "Bash(powershell: \"Get-ChildItem -Recurse -Directory ./src | Select-Object -ExpandProperty FullName | ForEach-Object { $_Replace\\(\\(Get-Location\\).Path + ''\\\\src\\\\'', ''''\\) }\")",
+      "Bash(tree:*)",
+      "Bash(timeout:*)",
+      "Bash(ping:*)",
+      "Bash(cat:*)",
+      "Bash(npm uninstall:*)",
+      "Bash(npx expo install:*)"
+    ]
+  }
+}
