@@ -1,6 +1,6 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useMemo, useState } from 'react';
 import { fetchEmojiMap } from '../api/bilibili';
+import { storage, Keys } from '../config/storage';
 
 export type BiliEmojiMap = Record<string, string>;
 
@@ -36,15 +36,15 @@ export function extractReplyEmojiMap(reply: any): BiliEmojiMap {
   }
 }
 
-const STORAGE_KEY = 'bili_emoji_map_v1';
-const STORAGE_TS_KEY = 'bili_emoji_map_v1_ts';
+const STORAGE_KEY = Keys.emojiMap;
+const STORAGE_TS_KEY = Keys.emojiMapTs;
 const STALE_MS = 12 * 60 * 60 * 1000;
 
 let memMap: BiliEmojiMap | null = null;
 let memTs = 0;
 let memPromise: Promise<BiliEmojiMap> | null = null;
 
-function safeJsonParse<T>(raw: string | null): T | null {
+function safeJsonParse<T>(raw: string | undefined): T | null {
   if (!raw) return null;
   try {
     return JSON.parse(raw) as T;
@@ -62,10 +62,8 @@ export async function getBiliEmojiMap(options?: { force?: boolean }): Promise<Bi
   memPromise = (async () => {
     try {
       if (!force) {
-        const [rawMap, rawTs] = await Promise.all([
-          AsyncStorage.getItem(STORAGE_KEY),
-          AsyncStorage.getItem(STORAGE_TS_KEY),
-        ]);
+        const rawMap = storage.getString(STORAGE_KEY);
+        const rawTs = storage.getString(STORAGE_TS_KEY);
         const cached = safeJsonParse<BiliEmojiMap>(rawMap);
         const ts = rawTs ? Number(rawTs) : 0;
         if (cached && typeof cached === 'object' && now - (ts || 0) < STALE_MS) {
@@ -78,10 +76,8 @@ export async function getBiliEmojiMap(options?: { force?: boolean }): Promise<Bi
       const fresh = await fetchEmojiMap('reply');
       memMap = fresh;
       memTs = now;
-      await Promise.all([
-        AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(fresh)),
-        AsyncStorage.setItem(STORAGE_TS_KEY, String(now)),
-      ]);
+      storage.set(STORAGE_KEY, JSON.stringify(fresh));
+      storage.set(STORAGE_TS_KEY, String(now));
       return fresh;
     } catch {
       if (memMap) return memMap;

@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, Switch, Animated } from 'react-native';
+import React, { useRef, useState, useEffect } from 'react';
+import { View, Text, StyleSheet, Pressable, Animated } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors } from '../../theme/colors';
 
@@ -14,12 +14,21 @@ interface InfoBlockProps {
   parsedDanmakuCount: number;
   showDanmaku: boolean;
   fansCount?: number;
+  onPressUp?: () => void;
   onDanmakuToggle: (value: boolean) => void;
   onShowInfo: () => void;
   onShowComments: () => void;
   qualityLabel?: string;
   onPressQuality?: () => void;
 }
+
+// 社交媒体分享选项
+const SHARE_OPTIONS = [
+  { key: 'wechat', icon: 'wechat', color: '#07C160' },
+  { key: 'qq', icon: 'qqchat', color: '#12B7F5' },
+  { key: 'weibo', icon: 'sina-weibo', color: '#E6162D' },
+  { key: 'link', icon: 'link-variant', color: '#888' },
+];
 
 export const InfoBlock: React.FC<InfoBlockProps> = ({
   title,
@@ -31,7 +40,8 @@ export const InfoBlock: React.FC<InfoBlockProps> = ({
   danmakuCount,
   parsedDanmakuCount,
   showDanmaku,
-   fansCount,
+  fansCount,
+  onPressUp,
   onDanmakuToggle,
   onShowInfo,
   onShowComments,
@@ -39,8 +49,10 @@ export const InfoBlock: React.FC<InfoBlockProps> = ({
   onPressQuality,
 }) => {
   const [liked, setLiked] = useState(false);
+  const [disliked, setDisliked] = useState(false);
   const [coined, setCoined] = useState(false);
   const [faved, setFaved] = useState(false);
+  const [shareMode, setShareMode] = useState(false);
 
   const [likeCount, setLikeCount] = useState<number>(26000);
   const [coinCount, setCoinCount] = useState<number>(18000);
@@ -49,10 +61,31 @@ export const InfoBlock: React.FC<InfoBlockProps> = ({
   const coinScale = useRef(new Animated.Value(1)).current;
   const favScale = useRef(new Animated.Value(1)).current;
   const dislikeRotate = useRef(new Animated.Value(0)).current;
-  const favRotate = useRef(new Animated.Value(0)).current;
 
-  const coinFlyOpacity = useRef(new Animated.Value(0)).current;
-  const coinFlyTranslateY = useRef(new Animated.Value(0)).current;
+  // 分享模式动画值
+  const actionButtonsOpacity = useRef(new Animated.Value(1)).current;
+  const shareOptionsOpacity = useRef(new Animated.Value(0)).current;
+  const shareButtonGlow = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(actionButtonsOpacity, {
+        toValue: shareMode ? 0 : 1,
+        duration: 200,
+        useNativeDriver: true,
+      }),
+      Animated.timing(shareOptionsOpacity, {
+        toValue: shareMode ? 1 : 0,
+        duration: 200,
+        useNativeDriver: true,
+      }),
+      Animated.timing(shareButtonGlow, {
+        toValue: shareMode ? 1 : 0,
+        duration: 250,
+        useNativeDriver: false,
+      }),
+    ]).start();
+  }, [shareMode]);
 
   const runBounce = (value: Animated.Value) => {
     value.setValue(0.8);
@@ -64,6 +97,7 @@ export const InfoBlock: React.FC<InfoBlockProps> = ({
   };
 
   const handleLikePress = () => {
+    if (disliked) setDisliked(false);
     setLiked((prev) => {
       const next = !prev;
       setLikeCount((current) => {
@@ -73,6 +107,18 @@ export const InfoBlock: React.FC<InfoBlockProps> = ({
       return next;
     });
     runBounce(likeScale);
+  };
+
+  const handleDislikePress = () => {
+    if (liked) {
+      setLiked(false);
+      setLikeCount((c) => (c > 0 ? c - 1 : 0));
+    }
+    setDisliked((prev) => !prev);
+    Animated.sequence([
+      Animated.timing(dislikeRotate, { toValue: 1, duration: 100, useNativeDriver: true }),
+      Animated.timing(dislikeRotate, { toValue: 0, duration: 100, useNativeDriver: true }),
+    ]).start();
   };
 
   const handleCoinPress = () => {
@@ -85,37 +131,21 @@ export const InfoBlock: React.FC<InfoBlockProps> = ({
       return next;
     });
     runBounce(coinScale);
-
-    coinFlyOpacity.setValue(0);
-    coinFlyTranslateY.setValue(0);
-    Animated.parallel([
-      Animated.timing(coinFlyOpacity, {
-        toValue: 1,
-        duration: 150,
-        useNativeDriver: true,
-      }),
-      Animated.timing(coinFlyTranslateY, {
-        toValue: -20,
-        duration: 400,
-        useNativeDriver: true,
-      }),
-    ]).start(() => {
-      coinFlyOpacity.setValue(0);
-      coinFlyTranslateY.setValue(0);
-    });
   };
 
   const handleFavPress = () => {
     setFaved((prev) => !prev);
     runBounce(favScale);
-    favRotate.setValue(0);
-    Animated.timing(favRotate, {
-      toValue: 1,
-      duration: 300,
-      useNativeDriver: true,
-    }).start(() => {
-      favRotate.setValue(0);
-    });
+  };
+
+  const handleSharePress = () => {
+    setShareMode((prev) => !prev);
+  };
+
+  const handleShareOption = (key: string) => {
+    // TODO: 实现实际分享逻辑
+    console.log('Share to:', key);
+    setShareMode(false);
   };
 
   return (
@@ -125,7 +155,7 @@ export const InfoBlock: React.FC<InfoBlockProps> = ({
       </Text>
 
       <View style={styles.topRow}>
-        <View style={styles.channelSection}>
+        <Pressable style={styles.channelSection} onPress={onPressUp} disabled={!onPressUp}>
           <View style={styles.avatar}>
             <Text style={styles.avatarText}>{upName ? upName.charAt(0) : 'UP'}</Text>
           </View>
@@ -145,160 +175,139 @@ export const InfoBlock: React.FC<InfoBlockProps> = ({
           >
             <Text style={styles.btnSubscribeText}>关注</Text>
           </Pressable>
-        </View>
+        </Pressable>
 
         <View style={styles.actionsSection}>
-          <View style={styles.glassPill}>
-            <Pressable
-              style={styles.actionBtn}
-              android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
-              onPress={handleLikePress}
-            >
-              <Animated.View style={[styles.actionRow, { transform: [{ scale: likeScale }] }]}
+          {/* 主操作按钮组 - 淡入淡出 */}
+          <Animated.View
+            style={[styles.actionButtonsRow, { opacity: actionButtonsOpacity }]}
+            pointerEvents={shareMode ? 'none' : 'auto'}
+          >
+            {/* 点赞/踩 组合按钮 */}
+            <View style={styles.glassPill}>
+              <Pressable
+                style={styles.actionBtn}
+                android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
+                onPress={handleLikePress}
               >
-                <MaterialCommunityIcons
-                  name={liked ? 'thumb-up' : 'thumb-up-outline'}
-                  size={22}
-                  color={liked ? '#FB7299' : colors.textPrimary}
-                />
-                <Text style={[styles.actionText, liked && styles.actionTextLikeActive, styles.actionTextWithIcon]}>
-                  {formatCount(likeCount)}
-                </Text>
-              </Animated.View>
-            </Pressable>
-            <View style={styles.separator} />
-            <Pressable
-              style={styles.actionBtn}
-              android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
-              onPressIn={() => {
-                Animated.timing(dislikeRotate, {
-                  toValue: 1,
-                  duration: 120,
-                  useNativeDriver: true,
-                }).start();
-              }}
-              onPressOut={() => {
-                Animated.timing(dislikeRotate, {
-                  toValue: 0,
-                  duration: 120,
-                  useNativeDriver: true,
-                }).start();
-              }}
-            >
-              <Animated.View
-                style={{
-                  transform: [
-                    {
+                <Animated.View style={[styles.actionRow, { transform: [{ scale: likeScale }] }]}>
+                  <MaterialCommunityIcons
+                    name={liked ? 'thumb-up' : 'thumb-up-outline'}
+                    size={20}
+                    color={liked ? '#FB7299' : colors.textPrimary}
+                  />
+                  <Text style={[styles.actionText, liked && styles.actionTextLikeActive]}>
+                    {formatCount(likeCount)}
+                  </Text>
+                </Animated.View>
+              </Pressable>
+              <View style={styles.separator} />
+              <Pressable
+                style={styles.actionBtnSmall}
+                android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
+                onPress={handleDislikePress}
+              >
+                <Animated.View
+                  style={{
+                    transform: [{
                       rotate: dislikeRotate.interpolate({
                         inputRange: [0, 1],
-                        outputRange: ['0deg', '-15deg'],
+                        outputRange: ['0deg', '-20deg'],
                       }),
-                    },
-                  ],
-                }}
-              >
-                <MaterialCommunityIcons
-                  name={'thumb-down-outline'}
-                  size={22}
-                  color={colors.textPrimary}
-                />
-              </Animated.View>
-            </Pressable>
-          </View>
+                    }],
+                  }}
+                >
+                  <MaterialCommunityIcons
+                    name={disliked ? 'thumb-down' : 'thumb-down-outline'}
+                    size={20}
+                    color={disliked ? '#FB7299' : colors.textPrimary}
+                  />
+                </Animated.View>
+              </Pressable>
+            </View>
 
-          <View style={styles.glassPill}>
+            {/* 投币按钮 */}
             <Pressable
-              style={styles.actionBtn}
+              style={styles.glassPillSingle}
               android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
               onPress={handleCoinPress}
             >
-              <Animated.View
-                style={[
-                  styles.actionRow,
-                  { transform: [{ scale: coinScale }] },
-                ]}
-              >
+              <Animated.View style={[styles.actionRow, { transform: [{ scale: coinScale }] }]}>
                 <MaterialCommunityIcons
-                  name={'cash-multiple'}
-                  size={22}
+                  name="circle-multiple"
+                  size={20}
                   color={coined ? '#00AEEC' : colors.textPrimary}
                 />
-                <Text style={[styles.actionText, coined && styles.actionTextCoinActive, styles.actionTextWithIcon]}>
+                <Text style={[styles.actionText, coined && styles.actionTextCoinActive]}>
                   {formatCount(coinCount)}
                 </Text>
               </Animated.View>
-              <Animated.Text
-                style={[
-                  styles.coinFlyText,
-                  {
-                    opacity: coinFlyOpacity,
-                    transform: [{ translateY: coinFlyTranslateY }],
-                  },
-                ]}
-              >
-                +1
-              </Animated.Text>
             </Pressable>
-            <View style={styles.separator} />
+
+            {/* 收藏按钮 */}
             <Pressable
-              style={styles.actionBtn}
+              style={styles.glassPillSingle}
               android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
               onPress={handleFavPress}
             >
-              <Animated.View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  transform: [
-                    { scale: favScale },
-                    {
-                      rotate: favRotate.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: ['0deg', '72deg'],
-                      }),
-                    },
-                  ],
-                }}
-              >
+              <Animated.View style={[styles.actionRow, { transform: [{ scale: favScale }] }]}>
                 <MaterialCommunityIcons
                   name={faved ? 'star' : 'star-outline'}
-                  size={22}
+                  size={20}
                   color={faved ? '#F3A034' : colors.textPrimary}
                 />
-                <Text style={[styles.actionText, faved && styles.actionTextFavActive, styles.actionTextWithIcon]}>Fav</Text>
+                <Text style={[styles.actionText, faved && styles.actionTextFavActive]}>
+                  收藏
+                </Text>
               </Animated.View>
             </Pressable>
-          </View>
+          </Animated.View>
 
-          <View style={styles.glassPill}>
-            <Pressable style={styles.actionBtn} android_ripple={{ color: 'rgba(255,255,255,0.12)' }}>
-              <View style={styles.actionRow}>
-                <MaterialCommunityIcons name="share-variant" size={22} color={colors.textPrimary} />
-                <Text style={[styles.actionText, styles.actionTextWithIcon]}>Share</Text>
-              </View>
-            </Pressable>
-          </View>
+          {/* 分享选项组 - 淡入淡出，绝对定位叠加 */}
+          <Animated.View
+            style={[styles.shareOptionsRow, { opacity: shareOptionsOpacity }]}
+            pointerEvents={shareMode ? 'auto' : 'none'}
+          >
+            {SHARE_OPTIONS.map((opt) => (
+              <Pressable
+                key={opt.key}
+                style={styles.shareIconBtn}
+                android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
+                onPress={() => handleShareOption(opt.key)}
+              >
+                <MaterialCommunityIcons name={opt.icon as any} size={20} color={opt.color} />
+              </Pressable>
+            ))}
+          </Animated.View>
 
-          {/* 清晰度按钮已移除，改为页面级灵动岛触发 */}
-
-          <View style={[styles.glassPill, styles.morePill]}>
-            <Pressable style={[styles.actionBtn, styles.moreBtn]} android_ripple={{ color: 'rgba(255,255,255,0.12)' }}>
-              <MaterialCommunityIcons name="dots-horizontal" size={22} color={colors.textPrimary} />
-            </Pressable>
-          </View>
-
-          <View style={styles.glassPill}>
+          {/* 分享按钮 - 始终显示，带发光效果 */}
+          <Animated.View
+            style={[
+              styles.shareIconBtn,
+              {
+                borderColor: shareButtonGlow.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: ['rgba(255,255,255,0.05)', 'rgba(78,156,255,0.5)'],
+                }),
+                backgroundColor: shareButtonGlow.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: ['rgba(255,255,255,0.08)', 'rgba(78,156,255,0.2)'],
+                }),
+              },
+            ]}
+          >
             <Pressable
-              style={styles.actionBtn}
+              style={styles.shareIconBtnInner}
               android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
-              onPress={() => onDanmakuToggle(!showDanmaku)}
+              onPress={handleSharePress}
             >
-              <View style={styles.actionRow}>
-                <MaterialCommunityIcons name="message-text-outline" size={22} color={colors.textPrimary} />
-                <Text style={[styles.actionText, styles.actionTextWithIcon]}>弹幕 {showDanmaku ? '开' : '关'}</Text>
-              </View>
+              <MaterialCommunityIcons
+                name="share"
+                size={20}
+                color={shareMode ? '#4e9cff' : colors.textPrimary}
+              />
             </Pressable>
-          </View>
+          </Animated.View>
         </View>
       </View>
 
@@ -410,7 +419,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
-    gap: 10,
+    gap: 8,
+  },
+  actionButtonsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  shareOptionsRow: {
+    position: 'absolute',
+    right: 44, // 分享按钮宽度 + gap
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   glassPill: {
     flexDirection: 'row',
@@ -421,24 +442,56 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.08)',
     overflow: 'hidden',
   },
+  glassPillSingle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.05)',
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    paddingHorizontal: 14,
+    height: 36,
+    gap: 6,
+  },
+  shareIconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.05)',
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
+  shareIconBtnInner: {
+    width: '100%',
+    height: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   actionBtn: {
     position: 'relative',
-    paddingHorizontal: 18,
-    height: 40,
+    paddingHorizontal: 14,
+    height: 36,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  actionBtnSmall: {
+    paddingHorizontal: 12,
+    height: 36,
     justifyContent: 'center',
     alignItems: 'center',
   },
   actionRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
   },
   actionText: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
     color: colors.textPrimary,
-  },
-  actionTextWithIcon: {
-    marginLeft: 6,
   },
   actionTextLikeActive: {
     color: '#FB7299',
@@ -449,24 +502,10 @@ const styles = StyleSheet.create({
   actionTextFavActive: {
     color: '#F3A034',
   },
-  coinFlyText: {
-    position: 'absolute',
-    left: 18,
-    top: 6,
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#00AEEC',
-  },
   separator: {
     width: StyleSheet.hairlineWidth,
-    height: 18,
+    height: 16,
     backgroundColor: 'rgba(255,255,255,0.15)',
-  },
-  morePill: {
-    width: 40,
-  },
-  moreBtn: {
-    paddingHorizontal: 0,
   },
   descriptionBox: {
     marginTop: 12,

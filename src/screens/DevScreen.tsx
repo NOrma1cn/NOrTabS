@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View, Pressable } from 'react-native';
 import { WebView } from 'react-native-webview';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors } from '../theme/colors';
 import {
   fetchPopularVideos,
@@ -12,11 +13,9 @@ import {
   postReply,
   fetchHistory,
   clearHistory,
-  searchAudio,
-  fetchAudioInfo,
-  fetchAudioPlayUrl,
-  type AudioItem,
+  fetchVideoSubtitles,
 } from '../api/bilibili';
+import { getString, Keys } from '../config/storage';
 
 type ChecklistItem = { label: string; status: 'todo' | 'doing' | 'done' };
 type ChecklistGroup = { title: string; items: ChecklistItem[] };
@@ -66,13 +65,17 @@ const CHECKLIST: ChecklistGroup[] = [
 ];
 
 function StatusPill({ status }: { status: ChecklistItem['status'] }) {
-  const text = status === 'done' ? '✅ 已完成' : status === 'doing' ? '🛠️ 进行中' : '⏳ 待做';
+  const text = status === 'done' ? '已完成' : status === 'doing' ? '进行中' : '待做';
   const bg =
     status === 'done' ? colors.successSoft : status === 'doing' ? colors.accentSoft : colors.borderSoft;
   const fg = status === 'todo' ? colors.textSecondary : colors.textPrimary;
+  const icon = status === 'done' ? 'check-circle' : status === 'doing' ? 'tools' : 'clock-outline';
   return (
     <View style={[styles.statusPill, { backgroundColor: bg }]}>
-      <Text style={[styles.statusText, { color: fg }]}>{text}</Text>
+      <View style={styles.statusRow}>
+        <MaterialCommunityIcons name={icon as any} size={14} color={fg} />
+        <Text style={[styles.statusText, { color: fg }]}>{text}</Text>
+      </View>
     </View>
   );
 }
@@ -92,12 +95,9 @@ export default function DevScreen() {
   const [repliesOutput, setRepliesOutput] = useState('');
   const [replyMessage, setReplyMessage] = useState('DevScreen 测试评论');
   const [historyOutput, setHistoryOutput] = useState('');
-  const [audioKeyword, setAudioKeyword] = useState('bilibili');
-  const [audioResults, setAudioResults] = useState<AudioItem[]>([]);
-  const [audioInfo, setAudioInfo] = useState<any>(null);
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [selectedAudio, setSelectedAudio] = useState<AudioItem | null>(null);
   const [localDanmakus, setLocalDanmakus] = useState<string[]>([]);
+  const [subtitleOutput, setSubtitleOutput] = useState('');
+  const [cookieSnapshot, setCookieSnapshot] = useState<string>('');
 
   const aidNum = useMemo(() => Number(aid.trim()) || 0, [aid]);
   const trimmedCid = useMemo(() => Number(cid.trim()) || 0, [cid]);
@@ -203,6 +203,26 @@ export default function DevScreen() {
     }
   };
 
+  const runSubtitles = async () => {
+    if (!bvid.trim() || !trimmedCid) {
+      setSubtitleOutput('请输入 bvid 和 cid');
+      return;
+    }
+    setLoading('subtitle');
+    try {
+      const list = await fetchVideoSubtitles(bvid.trim(), trimmedCid);
+      const brief = list
+        .slice(0, 5)
+        .map((s) => `${s.lan_doc || s.lan} | ${s.id_str} | ${s.subtitle_url ? '有URL' : '无URL'}`)
+        .join('\n');
+      setSubtitleOutput(list.length ? `共 ${list.length} 条\n${brief}` : '无字幕返回');
+    } catch (e: any) {
+      setSubtitleOutput(`字幕获取错误: ${e?.message || e}`);
+    } finally {
+      setLoading(null);
+    }
+  };
+
   const runReplies = async () => {
     if (!aidNum) {
       setRepliesOutput('请输入 aid（可先查详情自动带出）');
@@ -246,7 +266,7 @@ export default function DevScreen() {
   const runHistory = async () => {
     setLoading('history');
     try {
-      const list = await fetchHistory(1, 20);
+      const list = await fetchHistory(1, 20, 'all');
       setHistoryOutput(stringifyLimited(list));
     } catch (e: any) {
       setHistoryOutput(`历史获取错误: ${e?.message || e}`);
@@ -266,40 +286,6 @@ export default function DevScreen() {
       setHistoryOutput('历史已清空');
     } catch (e: any) {
       setHistoryOutput(`清空历史错误: ${e?.message || e}`);
-    } finally {
-      setLoading(null);
-    }
-  };
-
-  const runAudioSearch = async () => {
-    if (!audioKeyword.trim()) {
-      setAudioResults([]);
-      return;
-    }
-    setLoading('audioSearch');
-    try {
-      const list = await searchAudio(audioKeyword.trim(), 1, 10);
-      setAudioResults(list);
-    } catch (e: any) {
-      setAudioResults([]);
-      setOutput(`音频搜索错误: ${e?.message || e}`);
-    } finally {
-      setLoading(null);
-    }
-  };
-
-  const runAudioPick = async (item: AudioItem) => {
-    setSelectedAudio(item);
-    setLoading('audioInfo');
-    try {
-      const info = await fetchAudioInfo(item.sid);
-      setAudioInfo(info);
-      const url = await fetchAudioPlayUrl(item.sid);
-      setAudioUrl(url);
-    } catch (e: any) {
-      setAudioInfo(null);
-      setAudioUrl(null);
-      setOutput(`音频获取错误: ${e?.message || e}`);
     } finally {
       setLoading(null);
     }
@@ -331,6 +317,28 @@ export default function DevScreen() {
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
       <Text style={styles.title}>Dev / API 测试页（仅开发调试）</Text>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>快速环境检查</Text>
+        <Text style={styles.note}>用于字幕/播放接口的关键 Cookie/指纹摘要（从 MMKV 读取，不含敏感值）。</Text>
+        <Pressable
+          style={styles.btn}
+          onPress={async () => {
+            try {
+              const raw = getString(Keys.cookies) || '';
+              const keys = raw.split(';').map((s: string) => s.split('=')[0].trim()).filter(Boolean);
+              setCookieSnapshot(keys.length ? `已存储 ${keys.length} 项：${keys.slice(0, 12).join(', ')}${keys.length > 12 ? ' …' : ''}` : '未找到 bili_cookies');
+            } catch (e: any) {
+              setCookieSnapshot(`读取失败: ${e?.message || e}`);
+            }
+          }}
+        >
+          <Text style={styles.btnText}>刷新 Cookie 摘要</Text>
+        </Pressable>
+        <Text style={[styles.outputText, { marginTop: 6 }]} selectable>
+          {cookieSnapshot || '（点击刷新获取）'}
+        </Text>
+      </View>
 
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>清单 Checklist</Text>
@@ -418,6 +426,42 @@ export default function DevScreen() {
       </View>
 
       <View style={styles.card}>
+        <Text style={styles.sectionTitle}>字幕接口 (player/wbi/v2)</Text>
+        <Text style={styles.note}>用于验证字幕接口风控；需 bvid + cid，自动带上当前 Cookie。</Text>
+        <View style={styles.inputRow}>
+          <Text style={styles.label}>bvid</Text>
+          <TextInput
+            value={bvid}
+            onChangeText={setBvid}
+            placeholder="BV..."
+            placeholderTextColor={colors.textSecondary}
+            style={styles.input}
+          />
+        </View>
+        <View style={styles.inputRow}>
+          <Text style={styles.label}>cid</Text>
+          <TextInput
+            value={cid}
+            onChangeText={setCid}
+            placeholder="数字 cid"
+            placeholderTextColor={colors.textSecondary}
+            style={styles.input}
+            keyboardType="numeric"
+          />
+        </View>
+        <Pressable style={styles.btn} onPress={runSubtitles} disabled={loading !== null}>
+          <Text style={styles.btnText}>{loading === 'subtitle' ? '加载中…' : '获取字幕列表'}</Text>
+        </Pressable>
+        <View style={styles.outputBox}>
+          <ScrollView nestedScrollEnabled>
+            <Text style={styles.outputText} selectable>
+              {subtitleOutput || '（点击获取字幕）'}
+            </Text>
+          </ScrollView>
+        </View>
+      </View>
+
+      <View style={styles.card}>
         <Text style={styles.sectionTitle}>弹幕获取（XML 预览）</Text>
         <View style={styles.inputRow}>
           <Text style={styles.label}>cid</Text>
@@ -449,9 +493,11 @@ export default function DevScreen() {
         <View style={styles.previewBox}>
           <WebView
             originWhitelist={['*']}
-            source={{ html: danmakuPreviewHtml }}
+            source={{ html: danmakuPreviewHtml, baseUrl: 'https://www.bilibili.com' }}
             style={{ height: 200, backgroundColor: '#000', borderRadius: 8, overflow: 'hidden' }}
             scrollEnabled={false}
+            sharedCookiesEnabled
+            thirdPartyCookiesEnabled
           />
         </View>
         <Text style={styles.note}>提示：此处为独立 WebView 渲染，不影响主播放器；仅取 XML 中前 10 条。</Text>
@@ -566,64 +612,6 @@ export default function DevScreen() {
           </ScrollView>
         </View>
       </View>
-
-      <View style={styles.card}>
-        <Text style={styles.sectionTitle}>音频搜索 / 详情 / 播放</Text>
-        <View style={styles.inputRow}>
-          <Text style={styles.label}>关键词</Text>
-          <TextInput
-            value={audioKeyword}
-            onChangeText={setAudioKeyword}
-            placeholder="例如：bilibili"
-            placeholderTextColor={colors.textSecondary}
-            style={styles.input}
-          />
-        </View>
-        <Pressable style={styles.btn} onPress={runAudioSearch} disabled={loading !== null}>
-          <Text style={styles.btnText}>{loading === 'audioSearch' ? '搜索中…' : '搜索音频'}</Text>
-        </Pressable>
-        <View style={{ marginTop: 10, gap: 8 }}>
-          {audioResults.map((item) => (
-            <Pressable
-              key={item.sid}
-              style={[styles.audioItem, selectedAudio?.sid === item.sid && styles.audioItemActive]}
-              onPress={() => runAudioPick(item)}
-            >
-              <Text style={styles.audioTitle} numberOfLines={1}>
-                {item.title} · {item.author}
-              </Text>
-              <Text style={styles.audioSub}>{item.sid}</Text>
-            </Pressable>
-          ))}
-        </View>
-        {audioInfo && (
-          <View style={{ marginTop: 10 }}>
-            <Text style={styles.outputLabel}>音频详情</Text>
-            <View style={styles.outputBox}>
-              <ScrollView nestedScrollEnabled>
-                <Text style={styles.outputText} selectable>
-                  {stringifyLimited(audioInfo)}
-                </Text>
-              </ScrollView>
-            </View>
-          </View>
-        )}
-        {audioUrl && (
-          <View style={{ marginTop: 10 }}>
-            <Text style={styles.outputLabel}>音频播放</Text>
-            <WebView
-              originWhitelist={['*']}
-              source={{
-                html: `<html><body style="margin:0;background:#000;color:#fff;"><audio controls autoplay style="width:100%;"><source src="${audioUrl}" /></audio></body></html>`,
-              }}
-              style={{ height: 60, backgroundColor: '#000' }}
-            />
-          </View>
-        )}
-        {!audioUrl && selectedAudio && (
-          <Text style={styles.note}>未拿到可播放 URL，可能需要登录或接口受限。</Text>
-        )}
-      </View>
     </ScrollView>
   );
 }
@@ -632,6 +620,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
   content: { padding: 20, paddingBottom: 40, gap: 16 },
   title: { fontSize: 20, fontWeight: '700', color: colors.textPrimary },
+  statusRow: { flexDirection: 'row', alignItems: 'center', columnGap: 6 },
   card: {
     backgroundColor: colors.surface,
     borderRadius: 16,
@@ -698,16 +687,6 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.borderSoft,
   },
-  audioItem: {
-    padding: 10,
-    borderRadius: 10,
-    backgroundColor: colors.background,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.borderSoft,
-  },
-  audioItemActive: { borderColor: colors.accent },
-  audioTitle: { color: colors.textPrimary, fontWeight: '600' },
-  audioSub: { color: colors.textSecondary, fontSize: 12 },
 });
 
 function extractTextsFromXml(xml: string): string[] {

@@ -1,0 +1,99 @@
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+apply plugin: 'maven-publish'
+
+group = 'expo.modules.composesandbox'
+version = '1.0.0'
+
+buildscript {
+  def expoModulesCorePlugin = new File(project(":expo-modules-core").projectDir.absolutePath, "ExpoModulesCorePlugin.gradle")
+  if (expoModulesCorePlugin.exists()) {
+    apply from: expoModulesCorePlugin
+    applyKotlinExpoModulesCorePlugin()
+  }
+}
+
+afterEvaluate {
+  publishing {
+    publications {
+      release(MavenPublication) {
+        from components.release
+      }
+    }
+    repositories {
+      maven {
+        url = mavenLocal().url
+      }
+    }
+  }
+}
+
+android {
+  namespace "expo.modules.composesandbox"
+  compileSdkVersion safeExtGet("compileSdkVersion", 34)
+
+  defaultConfig {
+    minSdkVersion safeExtGet("minSdkVersion", 24)
+    targetSdkVersion safeExtGet("targetSdkVersion", 34)
+  }
+
+  publishing {
+    singleVariant("release") {
+      withSourcesJar()
+    }
+  }
+
+  lintOptions {
+    abortOnError false
+  }
+
+  buildFeatures {
+    compose true
+  }
+
+  composeOptions {
+    kotlinCompilerExtensionVersion "1.5.8"
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+
+  kotlinOptions {
+    jvmTarget = '17'
+  }
+}
+
+repositories {
+  google()
+  mavenCentral()
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+  implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk7:${getKotlinVersion()}"
+  implementation "androidx.compose.ui:ui:1.5.4"
+  implementation "androidx.compose.foundation:foundation:1.5.4"
+  implementation "androidx.compose.material:material:1.5.4"
+  implementation "androidx.compose.material3:material3:1.1.2"
+  implementation "androidx.compose.material:material-icons-core:1.5.4"
+  implementation "androidx.compose.material:material-icons-extended:1.5.4"
+  implementation "androidx.palette:palette-ktx:1.0.0"
+  implementation "androidx.lifecycle:lifecycle-runtime:2.6.2"
+  implementation "androidx.lifecycle:lifecycle-runtime-compose:2.6.2"
+  implementation "androidx.lifecycle:lifecycle-viewmodel:2.6.2"
+  implementation "androidx.lifecycle:lifecycle-viewmodel-compose:2.6.2"
+  implementation "androidx.lifecycle:lifecycle-common-java8:2.6.2"
+  implementation "androidx.savedstate:savedstate:1.2.1"
+}
+
+def getKotlinVersion() {
+  def kotlin_version = rootProject.ext.has("kotlinVersion") ? rootProject.ext.get("kotlinVersion") : project.properties['kotlinVersion']
+  return kotlin_version ?: "1.9.24"
+}
+
+def safeExtGet(prop, fallback) {
+  rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
+}

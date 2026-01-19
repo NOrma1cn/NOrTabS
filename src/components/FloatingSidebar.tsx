@@ -1,30 +1,175 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { View, StyleSheet, Pressable, Image } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { colors } from '../theme/colors';
+import Animated, {
+  Easing,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
+import { useReducedMotionFlag } from '../utils/motion';
 
-export type FloatingTarget = 'home' | 'search' | 'dev' | 'account' | 'favorites' | 'history' | 'settings';
+export type FloatingTarget =
+  | 'home'
+  | 'search'
+  | 'dev'
+  | 'download'
+  | 'dynamic'
+  | 'favorites'
+  | 'history'
+  | 'settings';
 
 interface FloatingSidebarProps {
   onNavigate: (target: FloatingTarget) => void;
+  onToggleMode?: (nextMode: 'main' | 'user') => FloatingTarget;
   activeTarget?: FloatingTarget;
   theme?: 'dark' | 'light';
   loggedIn?: boolean;
+  offline?: boolean;
 }
 
-export const FloatingSidebar: React.FC<FloatingSidebarProps> = ({ onNavigate, activeTarget = 'home', theme = 'dark', loggedIn = false }) => {
-  const [userMode, setUserMode] = useState(false);
+/**
+ * Sidebar with two-mode switch (main vs user). Keeps previous toggle experience,
+ * but ensures disabled items不可点击，未登录默认跳设置页，账户入口也在设置。
+ */
+// 按钮间距和尺寸常量
+const ITEM_SIZE = 50; // navItem 高度
+const ITEM_GAP = 12; // menuGroup gap
+const INDICATOR_SIZE = 44; // 指示器尺寸
+const MAIN_TARGETS: FloatingTarget[] = ['home', 'search', 'dev', 'download'];
+const USER_TARGETS: FloatingTarget[] = ['dynamic', 'favorites', 'history', 'settings'];
 
+export const FloatingSidebar: React.FC<FloatingSidebarProps> = ({
+  onNavigate,
+  onToggleMode,
+  activeTarget = 'home',
+  theme = 'dark',
+  loggedIn = false,
+  offline = false,
+}) => {
+  const reduceMotion = useReducedMotionFlag();
   const isDark = theme === 'dark';
   const inactiveIcon = isDark ? '#AAAAAA' : '#757575';
-  const userTargets: FloatingTarget[] = ['account', 'favorites', 'history', 'settings'];
-  const activeAvatar = userMode || userTargets.includes(activeTarget);
 
-  useEffect(() => {
-    if (!loggedIn) {
-      setUserMode(false);
+  const [userMode, setUserMode] = useState(USER_TARGETS.includes(activeTarget));
+  const anim = useSharedValue(USER_TARGETS.includes(activeTarget) ? 1 : 0);
+
+  // 计算当前 target 在其组内的索引
+  const getIndexInGroup = useCallback((target: FloatingTarget) => {
+    if (MAIN_TARGETS.includes(target)) {
+      const idx = MAIN_TARGETS.indexOf(target);
+      return idx >= 0 ? idx : 0;
     }
-  }, [loggedIn]);
+    const j = USER_TARGETS.indexOf(target);
+    return j >= 0 ? j : 0;
+  }, []);
+
+  // 指示器位置动画值
+  const indicatorIndex = useSharedValue(getIndexInGroup(activeTarget));
+  const prevIndex = useSharedValue(getIndexInGroup(activeTarget));
+
+  // 拉伸动画值 (0 = 无拉伸, 1 = 最大拉伸)
+  const stretchProgress = useSharedValue(0);
+  // 拉伸方向 (1 = 向下, -1 = 向上)
+  const stretchDirection = useSharedValue(0);
+  // 统一处理模式切换与指示器动画，避免相互覆盖导致拉伸动画丢失
+  useEffect(() => {
+    const availableTargets = [...MAIN_TARGETS, ...USER_TARGETS];
+    const fallback = availableTargets[0] || 'home';
+    const current = availableTargets.includes(activeTarget) ? activeTarget : (fallback as FloatingTarget);
+
+    const nextUserMode = USER_TARGETS.includes(current);
+    setUserMode(nextUserMode);
+
+    if (reduceMotion) {
+      anim.value = nextUserMode ? 1 : 0;
+    } else {
+      anim.value = withTiming(nextUserMode ? 1 : 0, {
+        duration: 220,
+        easing: Easing.bezier(0.4, 0, 0.2, 1),
+      });
+    }
+
+    const newIndex = getIndexInGroup(current);
+    const oldIndex = prevIndex.value;
+    const distance = Math.abs(newIndex - oldIndex);
+
+    if (reduceMotion || distance === 0) {
+      indicatorIndex.value = newIndex;
+      prevIndex.value = newIndex;
+      stretchDirection.value = 0;
+      stretchProgress.value = 0;
+      return;
+    }
+
+    stretchDirection.value = newIndex > oldIndex ? 1 : -1;
+
+    stretchProgress.value = withSequence(
+      withTiming(Math.min(distance * 0.6, 1), {
+        duration: 120,
+        easing: Easing.bezier(0.4, 0, 1, 1),
+      }),
+      withSpring(0, {
+        damping: 15,
+        stiffness: 200,
+        mass: 0.8,
+      })
+    );
+
+    indicatorIndex.value = withSpring(newIndex, {
+      damping: 18,
+      stiffness: 180,
+      mass: 0.9,
+    });
+
+    prevIndex.value = newIndex;
+  }, [activeTarget, anim, getIndexInGroup, indicatorIndex, prevIndex, reduceMotion, stretchDirection, stretchProgress]);
+
+  // 指示器动画样式
+  const indicatorStyle = useAnimatedStyle(() => {
+    const baseY = indicatorIndex.value * (ITEM_SIZE + ITEM_GAP) + (ITEM_SIZE - INDICATOR_SIZE) / 2;
+
+    // 拉伸效果：根据方向在移动方向上拉长
+    const stretchAmount = stretchProgress.value * 16; // 最大拉伸 16px
+    const scaleY = 1 + stretchProgress.value * 0.35; // 垂直拉伸
+    const scaleX = 1 - stretchProgress.value * 0.08; // 水平略微收缩
+
+    // 拉伸时的位置补偿
+    const stretchOffset = stretchDirection.value * stretchAmount * 0.5;
+
+    return {
+      transform: [
+        { translateY: baseY + stretchOffset },
+        { scaleY },
+        { scaleX },
+      ],
+    };
+  });
+
+  const mainStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(anim.value, [0, 0.5, 1], [1, 0.2, 0]),
+    transform: [
+      { translateY: interpolate(anim.value, [0, 1], [0, reduceMotion ? 0 : -16]) },
+      { scale: interpolate(anim.value, [0, 1], [1, reduceMotion ? 1 : 0.94]) },
+    ],
+    position: 'absolute' as const,
+    width: '100%',
+    alignItems: 'center' as const,
+  }));
+
+  const userStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(anim.value, [0, 0.5, 1], [0, 0.2, 1]),
+    transform: [
+      { translateY: interpolate(anim.value, [0, 1], [reduceMotion ? 0 : 16, 0]) },
+      { scale: interpolate(anim.value, [0, 1], [reduceMotion ? 1 : 0.94, 1]) },
+    ],
+    position: 'absolute' as const,
+    width: '100%',
+    alignItems: 'center' as const,
+  }));
 
   const MenuButton: React.FC<{
     icon: string;
@@ -35,56 +180,93 @@ export const FloatingSidebar: React.FC<FloatingSidebarProps> = ({ onNavigate, ac
     <View style={styles.navItem}>
       <Pressable
         onPress={onPress}
-        android_ripple={{ color: 'rgba(0,0,0,0.06)', borderless: true }}
-        style={[styles.navLink, active && styles.navLinkActive, disabled && styles.navLinkDisabled]}
         disabled={!!disabled}
+        android_ripple={{ color: 'rgba(0,0,0,0.06)', borderless: true }}
+        style={[styles.navLink, disabled && styles.navLinkDisabled]}
       >
-        <MaterialCommunityIcons name={icon as any} size={22} color={disabled ? '#555555' : (active ? '#fff' : inactiveIcon)} />
+        <MaterialCommunityIcons name={icon as any} size={22} color={disabled ? '#555555' : active ? '#fff' : inactiveIcon} />
       </Pressable>
     </View>
   );
 
+  const iconMap: Record<FloatingTarget, string> = {
+    home: 'home-variant',
+    search: 'magnify',
+    dev: 'flask-outline',
+    download: 'download',
+    dynamic: 'rss',
+    favorites: 'star-outline',
+    history: 'history',
+    settings: 'cog',
+  };
+
   return (
     <View style={styles.sidebarFloat}>
       <View style={styles.viewport}>
-        {!userMode ? (
+        <Animated.View style={mainStyle} pointerEvents={userMode ? 'none' : 'auto'}>
           <View style={styles.menuGroup}>
-            <MenuButton icon="home-variant" active={activeTarget === 'home'} onPress={() => { setUserMode(false); onNavigate('home'); }} />
-            <MenuButton icon="television-classic" onPress={() => { setUserMode(false); onNavigate('search'); }} />
-            <MenuButton icon="gamepad-variant" onPress={() => { setUserMode(false); onNavigate('dev'); }} />
-            <MenuButton icon="weather-windy" onPress={() => { setUserMode(false); onNavigate('home'); }} />
+            {/* Main 模式指示器 */}
+            <Animated.View style={[styles.indicator, indicatorStyle]} pointerEvents="none" />
+            {MAIN_TARGETS.map((t) => {
+              const disabled = offline && t !== 'download' && t !== 'dev';
+              return (
+                <MenuButton
+                  key={t}
+                  icon={iconMap[t]}
+                  active={activeTarget === t}
+                  disabled={disabled}
+                  onPress={() => (!disabled ? onNavigate(t) : undefined)}
+                />
+              );
+            })}
           </View>
-        ) : (
+        </Animated.View>
+
+        <Animated.View style={userStyle} pointerEvents={userMode ? 'auto' : 'none'}>
           <View style={styles.menuGroup}>
-            <MenuButton icon="account-circle-outline" active={activeTarget === 'account'} disabled={!loggedIn} onPress={() => { if (loggedIn) { setUserMode(true); onNavigate('account'); } }} />
-            <MenuButton icon="star-outline" active={activeTarget === 'favorites'} disabled={!loggedIn} onPress={() => { if (loggedIn) { setUserMode(true); onNavigate('favorites'); } }} />
-            <MenuButton icon="history" active={activeTarget === 'history'} disabled={!loggedIn} onPress={() => { if (loggedIn) { setUserMode(true); onNavigate('history'); } }} />
-            <MenuButton icon="cog" active={activeTarget === 'settings'} disabled={!loggedIn} onPress={() => { if (loggedIn) { setUserMode(true); onNavigate('settings'); } }} />
+            {/* User 模式指示器 */}
+            <Animated.View style={[styles.indicator, indicatorStyle]} pointerEvents="none" />
+            {USER_TARGETS.map((t) => {
+              const disabled = (offline && t !== 'settings') || (t !== 'settings' && !loggedIn);
+              return (
+                <MenuButton
+                  key={t}
+                  icon={iconMap[t]}
+                  active={activeTarget === t}
+                  disabled={disabled}
+                  onPress={() => (!disabled ? onNavigate(t) : undefined)}
+                />
+              );
+            })}
           </View>
-        )}
+        </Animated.View>
       </View>
 
       <View style={styles.userSection}>
         <Pressable
           onPress={() => {
-            if (!loggedIn) {
-              // 未登录：切换 dock 并路由到登录/首页
-              const next = !userMode;
-              setUserMode(next);
-              onNavigate(next ? 'account' : 'home');
+            const nextMode: 'main' | 'user' = userMode ? 'main' : 'user';
+
+            if (onToggleMode) {
+              const target = onToggleMode(nextMode);
+              onNavigate(target);
               return;
             }
-            // 已登录：头像作为 dock 开关
-            const next = !userMode;
-            setUserMode(next);
-            onNavigate(next ? 'account' : 'home');
+
+            if (!loggedIn) {
+              const mainDefault = offline ? 'download' : 'home';
+              const target = nextMode === 'user' ? 'settings' : mainDefault;
+              onNavigate(target);
+              return;
+            }
+
+            const mainDefault = offline ? 'download' : 'home';
+            const target = nextMode === 'user' ? 'dynamic' : mainDefault;
+            onNavigate(target);
           }}
         >
-          <View style={[styles.avatarWrap, activeAvatar && styles.avatarWrapActive]}>
-            <Image
-              source={{ uri: 'https://i0.hdslb.com/bfs/face/member/noface.jpg' }}
-              style={styles.avatar}
-            />
+          <View style={[styles.avatarWrap, userMode && styles.avatarWrapActive]}>
+            <Image source={{ uri: 'https://i0.hdslb.com/bfs/face/member/noface.jpg' }} style={styles.avatar} />
           </View>
         </Pressable>
       </View>
@@ -97,7 +279,7 @@ const styles = StyleSheet.create({
     width: 80,
     height: '90%',
     backgroundColor: '#141416',
-    borderRadius: 40,
+    borderRadius: 18,
     alignSelf: 'center',
     marginLeft: 16,
     marginRight: 16,
@@ -113,10 +295,21 @@ const styles = StyleSheet.create({
     width: '100%',
     flexGrow: 1,
     alignItems: 'center',
+    justifyContent: 'flex-start',
+  },
+  indicator: {
+    position: 'absolute',
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#FB7299',
+    alignSelf: 'center',
+    left: (50 - 44) / 2,
   },
   menuGroup: {
     gap: 12,
     alignItems: 'center',
+    position: 'relative',
   },
   navItem: {
     width: 50,
@@ -128,40 +321,13 @@ const styles = StyleSheet.create({
   navLink: {
     width: 44,
     height: 44,
-    borderRadius: 22,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'transparent',
   },
-  navLinkActive: {
-    backgroundColor: '#FB7299',
-  },
   navLinkDisabled: {
     opacity: 0.35,
-  },
-  submenuBox: {
-    position: 'absolute',
-    left: 64,
-    top: 0,
-    width: 140,
-    backgroundColor: '#1a1a1a',
-    borderRadius: 16,
-    paddingVertical: 8,
-    paddingHorizontal: 8,
-    shadowColor: '#000',
-    shadowOpacity: 0.2,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 10,
-  },
-  submenuItem: {
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-  },
-  submenuText: {
-    fontSize: 13,
-    color: '#CCCCCC',
   },
   userSection: {
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -172,7 +338,7 @@ const styles = StyleSheet.create({
   },
   avatarWrap: {
     padding: 2,
-    borderRadius: 28,
+    borderRadius: 14,
     borderWidth: 2,
     borderColor: 'transparent',
   },
@@ -183,7 +349,7 @@ const styles = StyleSheet.create({
   avatar: {
     width: 48,
     height: 48,
-    borderRadius: 24,
+    borderRadius: 12,
     borderWidth: 2,
     borderColor: '#202020',
   },

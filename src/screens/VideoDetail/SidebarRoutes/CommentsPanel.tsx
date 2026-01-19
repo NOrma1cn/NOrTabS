@@ -1,12 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, Image } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
+import SmartImage from '@components/SmartImage';
 import { colors } from '../../../theme/colors';
+import { EmojiText } from '../../../components/EmojiText';
 
 export interface SidebarCommentItem {
   id: number;
   uname: string;
+  mid?: number;
   avatar?: string;
   message: string;
+  emojiMap?: Record<string, string>;
   ctime: number;
   like: number;
   rcount?: number;
@@ -16,8 +20,10 @@ export interface SidebarCommentItem {
   previewReplies?: Array<{
     id: number;
     uname: string;
+    mid?: number;
     avatar?: string;
     message: string;
+    emojiMap?: Record<string, string>;
     ctime: number;
     like: number;
     rcount?: number;
@@ -50,6 +56,7 @@ interface CommentsPanelProps {
   onLoadMore?: () => void;
   onEnterThread?: (root: SidebarCommentItem) => void;
   FollowupListComponent?: React.ComponentType<FollowupListProps>;
+  onPressUser?: (mid: number) => void;
   onBack: () => void;
 }
 
@@ -66,6 +73,7 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
   onLoadMore,
   onEnterThread,
   FollowupListComponent,
+  onPressUser,
   onBack,
 }) => {
   const loadMoreLockRef = useRef(false);
@@ -172,10 +180,19 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
               <View key={c.id} style={styles.commentBlock}>
                 <View style={styles.rootRow}>
                   <View style={styles.avatarBox}>
-                    <Image
-                      source={{ uri: c.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg' }}
-                      style={styles.rootAvatar}
-                    />
+                    <Pressable
+                      onPress={() => {
+                        const m = typeof c?.mid === 'number' ? c.mid : NaN;
+                        if (Number.isFinite(m) && m > 0) onPressUser && onPressUser(m);
+                      }}
+                      disabled={!(typeof c?.mid === 'number' && Number.isFinite(c.mid) && c.mid > 0)}
+                    >
+                      <SmartImage
+                        uri={c.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg'}
+                        variant="avatar"
+                        style={styles.rootAvatar}
+                      />
+                    </Pressable>
                     <View style={[styles.threadSpine, !showSpine && styles.threadSpineHidden]} />
                   </View>
 
@@ -185,27 +202,36 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
                       <Text style={styles.likeText}>{formatCount(c.like)}</Text>
                     </View>
 
-                    {renderTextWithAtHighlight(c.message || '', styles.text)}
+                    <EmojiText text={c.message || ''} textStyle={styles.text} atStyle={styles.atUserText} emojiMap={c.emojiMap} />
 
                     {repliesToRoot.length > 0 && (
                       <View style={styles.subList}>
                         {repliesToRoot.map((r) => (
                           <View key={r.id} style={styles.subItem}>
-                            <Image
-                              source={{ uri: r.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg' }}
-                              style={styles.subAvatar}
-                            />
+                            <Pressable
+                              onPress={() => {
+                                const m = typeof r?.mid === 'number' ? r.mid : NaN;
+                                if (Number.isFinite(m) && m > 0) onPressUser && onPressUser(m);
+                              }}
+                              disabled={!(typeof r?.mid === 'number' && Number.isFinite(r.mid) && r.mid > 0)}
+                              >
+                                <SmartImage
+                                  uri={r.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg'}
+                                  variant="avatar"
+                                  style={styles.subAvatar}
+                                />
+                            </Pressable>
                             <View style={styles.subContent}>
                               <View style={styles.replyMetaRow}>
                                 <Text style={styles.subUserName} numberOfLines={1}>{r.uname}</Text>
                                 {r.replyToName ? (
                                   <>
                                     <Text style={styles.replyMetaText}> 回复 </Text>
-                                    <Text style={styles.atUserText}>@{r.replyToName}</Text>
+                                    <EmojiText text={`@${r.replyToName}`} textStyle={styles.atUserText} atStyle={styles.atUserText} />
                                   </>
                                 ) : null}
                               </View>
-                              {renderTextWithAtHighlight(r.message || '', styles.subText)}
+                              <EmojiText text={r.message || ''} textStyle={styles.subText} atStyle={styles.atUserText} emojiMap={r.emojiMap} />
                               {!!FollowupListComponent && typeof r.rcount === 'number' && r.rcount > 0 && (
                                 <FollowupListComponent
                                   oid={commentOid}
@@ -230,9 +256,10 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
                           >
                             <View style={styles.previewAvatars}>
                               {previewAvatars.map((uri, idx) => (
-                                <Image
+                                <SmartImage
                                   key={`${c.id}_more_${idx}`}
-                                  source={{ uri }}
+                                  uri={uri}
+                                  variant="avatar"
                                   style={[styles.previewAvatar, idx > 0 && { marginLeft: -10 }]}
                                 />
                               ))}

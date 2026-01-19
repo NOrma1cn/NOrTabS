@@ -31,6 +31,8 @@ export function getDanmakuEngineCode(): string {
       this.playing = false;
       this.time = 0;
       this.externalTime = null;
+      this.lastExternalTime = null; // 上一次收到的外部时间
+      this.lastExternalTimestamp = 0; // 上一次收到外部时间的时间戳
       this.lastFrame = 0;
       this.pointer = 0; // 指向下一个待发射弹幕的索引
 
@@ -109,6 +111,11 @@ export function getDanmakuEngineCode(): string {
       if (!this.playing) {
         this.playing = true;
         this.lastFrame = performance.now();
+        // 重置时间戳基准，防止 elapsed 计算出错
+        if (this.lastExternalTime != null) {
+          this.lastExternalTimestamp = performance.now();
+          this.time = this.lastExternalTime;
+        }
         requestAnimationFrame(this.loop);
       }
     }
@@ -119,7 +126,14 @@ export function getDanmakuEngineCode(): string {
 
     setExternalTime(t) {
       if (typeof t === 'number' && isFinite(t)) {
-        this.externalTime = t;
+        var now = performance.now();
+        this.lastExternalTime = t;
+        this.lastExternalTimestamp = now;
+        // 只在首次或大幅跳转时直接设置时间
+        if (this.externalTime == null || Math.abs(t - this.externalTime) > 1.0) {
+          this.externalTime = t;
+          this.time = t;
+        }
       }
     }
 
@@ -129,27 +143,38 @@ export function getDanmakuEngineCode(): string {
       const dt = (now - this.lastFrame) / 1000;
       this.lastFrame = now;
 
-      if (this.externalTime != null) {
-        this.time = this.externalTime;
-      } else {
-        this.time += dt;
+      // 平滑插值时间：基于上次外部时间 + 自然流逝
+      // 如果还没收到外部时间，不更新 this.time，等待第一个 timeupdate
+      if (this.lastExternalTime != null && this.lastExternalTimestamp > 0) {
+        var elapsed = (now - this.lastExternalTimestamp) / 1000;
+        var newTime = this.lastExternalTime + elapsed;
+
+        this.time = newTime;
+        // 同步 externalTime 用于 handleSeek 等判断
+        this.externalTime = this.time;
       }
+      // else: 等待第一个 setExternalTime，不自增时间
 
       if (this.onTimeUpdate) this.onTimeUpdate(this.time);
 
-      // 发射新弹幕：基于时间指针，避免重复扫全量 & 重发历史弹幕
-      if (this.config.density === 0 || this.active.length < this.config.density) {
-        // 适当的时间窗口，提前少量预发
-        var windowAhead = 0.3;
-        while (this.pointer < this.pool.length) {
-          var d = this.pool[this.pointer];
-          if (d.time > this.time + windowAhead) break;
+      // 发射新弹幕：基于时间指针
+      // density: 1=极少(25%), 2=一半(50%), 3=均匀(75%), 4=无限制(100%)
+      var windowAhead = 0.3;
+      // 根据 density 计算发射概率
+      var densityRates = [1, 0.25, 0.5, 0.75, 1]; // index 0 不用，1-4 对应概率
+      var rate = densityRates[this.config.density] || 1;
 
-          if (!this.checkBlock(d)) {
-            this.shoot(d);
-          }
-          this.pointer++;
+      while (this.pointer < this.pool.length) {
+        var d = this.pool[this.pointer];
+        if (d.time > this.time + windowAhead) break;
+
+        // 用 pointer 做稳定的稀释判断（同一条弹幕每次结果一致）
+        var shouldShow = (this.pointer % 100) < (rate * 100);
+
+        if (shouldShow && !this.checkBlock(d)) {
+          this.shoot(d);
         }
+        this.pointer++;
       }
 
       this.draw(dt);
@@ -288,6 +313,9 @@ export function getDanmakuEngineCode(): string {
       var oldTime = this.time || 0;
       this.time = newTime;
       this.externalTime = newTime;
+      // 重置插值基准
+      this.lastExternalTime = newTime;
+      this.lastExternalTimestamp = performance.now();
 
       var delta = newTime - oldTime;
 
@@ -316,7 +344,9 @@ export function getDanmakuEngineCode(): string {
   function initCanvasDanmaku() {
     var video = document.getElementById('videoElement');
     var danmakuLayer = document.getElementById('danmakuLayer');
-    if (!video || !danmakuLayer) return;
+    if (!video || !danmakuLayer) {
+      return;
+    }
 
     danmakuLayer.innerHTML = '';
     var canvas = document.createElement('canvas');

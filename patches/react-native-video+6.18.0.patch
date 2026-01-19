@@ -1,0 +1,24 @@
+diff --git a/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java b/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java
+--- a/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java
++++ b/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java
+@@ -728,12 +728,19 @@ public class ReactExoplayerView extends FrameLayout implements
+         DefaultRenderersFactory renderersFactory =
+                 new DefaultRenderersFactory(getContext())
+                         .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
+                         .setEnableDecoderFallback(true)
+-                        .forceEnableMediaCodecAsynchronousQueueing();
++                        .forceEnableMediaCodecAsynchronousQueueing()
++                        .setEnableAudioFloatOutput(false)
++                        .setEnableAudioTrackPlaybackParams(true);
+
+         player = new ExoPlayer.Builder(getContext(), renderersFactory)
+                 .setTrackSelector(self.trackSelector)
+                 .setBandwidthMeter(bandwidthMeter)
+                 .setLoadControl(loadControl)
+                 .setMediaSourceFactory(mediaSourceFactory)
++                .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+                 .build();
++
++        // 尝试将播放器设置为后台调度模式，解耦视频渲染和 UI 线程
++        player.experimentalSetOffloadSchedulingEnabled(true);
+         ReactNativeVideoManager.Companion.getInstance().onInstanceCreated(instanceId, player);

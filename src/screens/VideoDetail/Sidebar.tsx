@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, Image, ScrollView, ActivityIndicator } from 'react-native';
+import SmartImage from '@components/SmartImage';
 import { colors } from '../../theme/colors';
 import { fetchReplyReplies } from '../../api/bilibili';
 import type { VideoCard } from '../../types/video';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { CommentsPanel } from './SidebarRoutes/CommentsPanel';
 import { MusicPanel } from './SidebarRoutes/MusicPanel';
+import { SubtitlePanel } from './SidebarRoutes/SubtitlePanel';
+import { EmojiText } from '../../components/EmojiText';
+import { extractReplyEmojiMap } from '../../utils/biliEmoji';
 
 interface PrimaryInfo {
   title: string;
@@ -15,13 +19,16 @@ interface PrimaryInfo {
   duration?: number;
   playCount: number;
   danmakuCount: number;
+  aid?: number;
 }
 
 interface SidebarCommentItem {
   id: number;
   uname: string;
+  mid?: number;
   avatar?: string;
   message: string;
+  emojiMap?: Record<string, string>;
   ctime: number;
   like: number;
   rcount?: number;
@@ -31,8 +38,10 @@ interface SidebarCommentItem {
   previewReplies?: Array<{
     id: number;
     uname: string;
+    mid?: number;
     avatar?: string;
     message: string;
+    emojiMap?: Record<string, string>;
     ctime: number;
     like: number;
     rcount?: number;
@@ -45,13 +54,21 @@ interface SidebarProps {
   upNext: VideoCard[];
   onSelectVideo: (video: VideoCard) => void;
   primaryInfo?: PrimaryInfo;
-  mode?: 'upnext' | 'desc' | 'comments' | 'music';
+  onPressUser?: (mid: number) => void;
+  mode?: 'upnext' | 'desc' | 'comments' | 'music' | 'subtitle';
   musicAid?: number;
   musicCid?: number;
   musicTagName?: string;
   musicMusicId?: string;
   musicJumpUrl?: string;
   onMusicPlayingChange?: (playing: boolean) => void;
+  subtitles?: Array<{
+    id: number;
+    lan: string;
+    lan_doc: string;
+    subtitle_url: string;
+  }>;
+  onBackFromSubtitle?: () => void;
   commentOid?: number;
   comments?: SidebarCommentItem[];
   commentsLoading?: boolean;
@@ -117,8 +134,10 @@ function mapReplyToSidebarCommentItem(r: any): SidebarCommentItem {
         .map((rr: any) => ({
           id: rr?.rpid,
           uname: rr?.member?.uname || '匿名用户',
+          mid: typeof rr?.member?.mid === 'number' ? rr.member.mid : (typeof rr?.member?.mid === 'string' ? Number(rr.member.mid) : undefined),
           avatar: rr?.member?.avatar || rr?.member?.face || '',
           message: rr?.content?.message || '',
+          emojiMap: extractReplyEmojiMap(rr),
           ctime: rr?.ctime || 0,
           like: rr?.like || 0,
           rcount: typeof rr?.rcount === 'number' ? rr.rcount : undefined,
@@ -139,8 +158,10 @@ function mapReplyToSidebarCommentItem(r: any): SidebarCommentItem {
   return {
     id: r.rpid,
     uname: r.member?.uname || '匿名用户',
+    mid: typeof r?.member?.mid === 'number' ? r.member.mid : (typeof r?.member?.mid === 'string' ? Number(r.member.mid) : undefined),
     avatar: r.member?.avatar || r.member?.face || '',
     message: r.content?.message || '',
+    emojiMap: extractReplyEmojiMap(r),
     ctime: r.ctime || 0,
     like: r.like || 0,
     rcount: typeof r?.rcount === 'number' ? r.rcount : undefined,
@@ -184,6 +205,7 @@ function mapPreviewToSidebarCommentItem(p: any): SidebarCommentItem {
   return {
     id: typeof p?.id === 'number' ? p.id : 0,
     uname: typeof p?.uname === 'string' ? p.uname : '匿名用户',
+    mid: typeof p?.mid === 'number' ? p.mid : (typeof p?.mid === 'string' ? Number(p.mid) : undefined),
     avatar: typeof p?.avatar === 'string' ? p.avatar : undefined,
     message: typeof p?.message === 'string' ? p.message : '',
     ctime: typeof p?.ctime === 'number' ? p.ctime : 0,
@@ -454,10 +476,11 @@ const FollowupList: React.FC<{
                 <View key={x.id} style={styles.followupItem}>
                   <View style={styles.followupItemRow}>
                     {showAvatars && (
-                      <Image
-                        source={{ uri: x.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg' }}
-                        style={styles.followupAvatar}
-                      />
+                      <SmartImage
+                      uri={x.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg'}
+                      variant="avatar"
+                      style={styles.followupAvatar}
+                    />
                     )}
                     <View style={styles.followupItemBody}>
                       <Text style={styles.followupName} numberOfLines={1}>{x.uname}</Text>
@@ -467,7 +490,7 @@ const FollowupList: React.FC<{
                           <Text style={isReplyToRoot ? styles.atRootUserText : styles.atUserText}>@{x.replyToName}</Text>
                         </Text>
                       ) : null}
-                      {renderTextWithAtHighlight(x.message || '', styles.followupText)}
+                      <EmojiText text={x.message || ''} textStyle={styles.followupText} atStyle={styles.atUserText} emojiMap={x.emojiMap} />
                     </View>
                   </View>
                 </View>
@@ -482,10 +505,11 @@ const FollowupList: React.FC<{
                 <View key={x.id} style={styles.followupItem}>
                   <View style={styles.followupItemRow}>
                     {showAvatars && (
-                      <Image
-                        source={{ uri: x.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg' }}
-                        style={styles.followupAvatar}
-                      />
+                      <SmartImage
+                      uri={x.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg'}
+                      variant="avatar"
+                      style={styles.followupAvatar}
+                    />
                     )}
                     <View style={styles.followupItemBody}>
                       <Text style={styles.followupName} numberOfLines={1}>{x.uname}</Text>
@@ -495,7 +519,7 @@ const FollowupList: React.FC<{
                           <Text style={isReplyToRoot ? styles.atRootUserText : styles.atUserText}>@{x.replyToName}</Text>
                         </Text>
                       ) : null}
-                      {renderTextWithAtHighlight(x.message || '', styles.followupText)}
+                      <EmojiText text={x.message || ''} textStyle={styles.followupText} atStyle={styles.atUserText} />
                     </View>
                   </View>
                 </View>
@@ -521,6 +545,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   upNext,
   onSelectVideo,
   primaryInfo,
+  onPressUser,
   mode = 'upnext',
   musicAid,
   musicCid,
@@ -528,6 +553,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   musicMusicId,
   musicJumpUrl,
   onMusicPlayingChange,
+  subtitles,
   commentOid,
   comments,
   commentsLoading,
@@ -540,6 +566,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onLoadMoreComments,
   onBackFromComments,
   onBackFromMusic,
+  onBackFromSubtitle,
   pages,
   currentCid,
   onSelectPage,
@@ -821,7 +848,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       : '';
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, mode === 'music' ? styles.rootNoPadding : null]}>
       {mode === 'upnext' && (
         <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
           <Text style={styles.sectionTitle}>为你推荐</Text>
@@ -829,7 +856,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {upNext.map((v) => (
               <Pressable key={v.bvid} style={styles.card} onPress={() => onSelectVideo(v)}>
                 <View style={styles.thumbBox}>
-                  <Image source={{ uri: v.cover }} style={styles.thumbImg} />
+                  <SmartImage uri={v.cover} variant="cover" style={styles.thumbImg} />
                   {!!v.duration && (
                     <View style={styles.durationPill}>
                       <Text style={styles.durationText}>{formatDuration(v.duration)}</Text>
@@ -862,6 +889,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
           bgmJumpUrl={musicJumpUrl}
           onPlayingChange={onMusicPlayingChange}
           onBack={() => (onBackFromMusic ? onBackFromMusic() : onBackFromComments())}
+        />
+      )}
+
+      {mode === 'subtitle' && (
+        <SubtitlePanel
+          subtitles={subtitles || []}
+          aid={primaryInfo?.aid || 0}
+          cid={currentCid || 0}
+          bvid={currentBvid || ''}
+          onBack={() => (onBackFromSubtitle ? onBackFromSubtitle() : null)}
         />
       )}
 
@@ -899,6 +936,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onLoadMore={onLoadMoreComments}
               onEnterThread={(root) => setThreadRoot(root as any)}
               FollowupListComponent={FollowupList as any}
+              onPressUser={onPressUser}
               onBack={onBackFromComments}
             />
           ) : (
@@ -930,16 +968,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <View style={styles.threadPage}>
                   <View style={styles.threadRootPinned}>
                     <View style={styles.threadRootCard}>
-                      <Image
-                        source={{ uri: threadRoot.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg' }}
-                        style={styles.commentAvatar}
-                      />
+                      <Pressable
+                        onPress={() => {
+                          const m = typeof (threadRoot as any)?.mid === 'number' ? (threadRoot as any).mid : NaN;
+                          if (Number.isFinite(m) && m > 0) onPressUser && onPressUser(m);
+                        }}
+                        disabled={!(typeof (threadRoot as any)?.mid === 'number' && Number.isFinite((threadRoot as any).mid) && (threadRoot as any).mid > 0)}
+                      >
+                        <SmartImage
+                          uri={threadRoot.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg'}
+                          variant="avatar"
+                          style={styles.commentAvatar}
+                        />
+                      </Pressable>
                       <View style={styles.commentBody}>
                         <View style={styles.rowBetween}>
                           <Text style={styles.commentName} numberOfLines={1}>{threadRoot.uname}</Text>
                           <Text style={styles.commentLike}>{formatCount(threadRoot.like)}</Text>
                         </View>
-                        {renderTextWithAtHighlight(threadRoot.message || '', styles.commentText)}
+                        <EmojiText text={threadRoot.message || ''} textStyle={styles.commentText} atStyle={styles.atUserText} emojiMap={threadRoot.emojiMap} />
                       </View>
                     </View>
                   </View>
@@ -979,16 +1026,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             <View style={styles.threadGuideVertical} />
                             <View style={styles.threadGuideHorizontal} />
                           </View>
-                          <Image
-                            source={{ uri: r.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg' }}
-                            style={styles.threadAvatar}
-                          />
+                          <Pressable
+                            onPress={() => {
+                              const m = typeof (r as any)?.mid === 'number' ? (r as any).mid : NaN;
+                              if (Number.isFinite(m) && m > 0) onPressUser && onPressUser(m);
+                            }}
+                            disabled={!(typeof (r as any)?.mid === 'number' && Number.isFinite((r as any).mid) && (r as any).mid > 0)}
+                          >
+                            <SmartImage
+                              uri={r.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg'}
+                              variant="avatar"
+                              style={styles.threadAvatar}
+                            />
+                          </Pressable>
                           <View style={styles.threadReplyBody}>
                             <View style={styles.rowBetween}>
                               <Text style={styles.commentName} numberOfLines={1}>{r.uname}</Text>
                               <Text style={styles.commentLike}>{formatCount(r.like)}</Text>
                             </View>
-                            {renderTextWithAtHighlight(r.message || '', styles.commentText)}
+                            <EmojiText text={r.message || ''} textStyle={styles.commentText} atStyle={styles.atUserText} emojiMap={r.emojiMap} />
                             {shouldRenderFollowups && (
                               <FollowupList
                                 oid={commentOid}
@@ -1185,6 +1241,10 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     paddingHorizontal: 12,
     position: 'relative',
+  },
+  rootNoPadding: {
+    paddingVertical: 0,
+    paddingHorizontal: 0,
   },
   scroll: {
     flex: 1,

@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "bilibili-pad",
+    "name": "bilibili-pad Dev",
     "slug": "bilibili-pad",
     "version": "1.0.0",
     "orientation": "landscape",
@@ -21,10 +21,12 @@
         "backgroundColor": "#ffffff"
       },
       "edgeToEdgeEnabled": true,
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.anonymous.bilibilipad.dev"
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": []
   }
 }

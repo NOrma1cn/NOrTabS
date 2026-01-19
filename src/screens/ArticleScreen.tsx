@@ -1,3 +1,4 @@
+import { FlashList } from '@shopify/flash-list';
 import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import {
   View,
@@ -7,7 +8,6 @@ import {
   Pressable,
   ScrollView,
   useWindowDimensions,
-  FlatList,
   Animated,
 } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
@@ -627,7 +627,7 @@ export default function ArticleScreen() {
           ) : commentsError ? (
             <Text style={styles.errorHint}>{commentsError}</Text>
           ) : (
-            <FlatList
+            <FlashList
               data={comments}
               keyExtractor={(item) => String(item.id)}
               renderItem={renderCommentItem}

@@ -1,0 +1,200 @@
+> Task :app:externalNativeBuildCleanDebug FAILED
+Clean react_codegen_rnviewshot-armeabi-v7a, react_codegen_rnreanimated-armeabi-v7a, react_codegen_safeareacontext-armeabi-v7a, react_codegen_rngesturehandler_codegen-armeabi-v7a, react_codegen_RNCWebViewSpec-armeabi-v7a, react_codegen_rnscreens-armeabi-v7a, appmodules-armeabi-v7a, react_codegen_NitroModulesSpec-armeabi-v7a, react_codegen_rnskia-armeabi-v7a, react_codegen_rnsvg-armeabi-v7a, react_codegen_rnworklets-armeabi-v7a, react_codegen_rnasyncstorage-armeabi-v7a
+C/C++: -- GLOB mismatch!
+C/C++: -- GLOB mismatch!
+C/C++: -- GLOB mismatch!
+C/C++: -- GLOB mismatch!
+C/C++: -- GLOB mismatch!
+C/C++: -- GLOB mismatch!
+C/C++: -- GLOB mismatch!
+C/C++: -- GLOB mismatch!
+C/C++: -- GLOB mismatch!
+C/C++: CMake Error at C:/NOrTabs/android/app/build/generated/autolinking/src/main/jni/Android-autolinking.cmake:9 (add_subdirectory):
+C/C++:   add_subdirectory given source
+C/C++:   "C:/NOrTabs/node_modules/@react-native-async-storage/async-storage/android/build/generated/source/codegen/jni/"
+C/C++:   which is not an existing directory.
+C/C++: Call Stack (most recent call first):
+C/C++:   C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:94 (include)
+C/C++:   CMakeLists.txt:31 (include)
+C/C++: CMake Error at C:/NOrTabs/android/app/build/generated/autolinking/src/main/jni/Android-autolinking.cmake:10 (add_subdirectory):
+C/C++:   add_subdirectory given source
+C/C++:   "C:/NOrTabs/node_modules/@shopify/react-native-skia/android/build/generated/source/codegen/jni/"
+C/C++:   which is not an existing directory.
+C/C++: Call Stack (most recent call first):
+C/C++:   C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:94 (include)
+C/C++:   CMakeLists.txt:31 (include)
+C/C++: CMake Error at C:/NOrTabs/android/app/build/generated/autolinking/src/main/jni/Android-autolinking.cmake:13 (add_subdirectory):
+C/C++:   add_subdirectory given source
+C/C++:   "C:/NOrTabs/node_modules/react-native-gesture-handler/android/build/generated/source/codegen/jni/"
+C/C++:   which is not an existing directory.
+C/C++: Call Stack (most recent call first):
+C/C++:   C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:94 (include)
+C/C++:   CMakeLists.txt:31 (include)
+C/C++: CMake Error at C:/NOrTabs/android/app/build/generated/autolinking/src/main/jni/Android-autolinking.cmake:15 (add_subdirectory):
+C/C++:   add_subdirectory given source
+C/C++:   "C:/NOrTabs/node_modules/react-native-reanimated/android/build/generated/source/codegen/jni/"
+C/C++:   which is not an existing directory.
+C/C++: Call Stack (most recent call first):
+C/C++:   C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:94 (include)
+C/C++:   CMakeLists.txt:31 (include)
+C/C++: CMake Error at C:/NOrTabs/android/app/build/generated/autolinking/src/main/jni/Android-autolinking.cmake:20 (add_subdirectory):
+C/C++:   add_subdirectory given source
+C/C++:   "C:/NOrTabs/node_modules/react-native-view-shot/android/build/generated/source/codegen/jni/"
+C/C++:   which is not an existing directory.
+C/C++: Call Stack (most recent call first):
+C/C++:   C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:94 (include)
+C/C++:   CMakeLists.txt:31 (include)
+C/C++: CMake Error at C:/NOrTabs/android/app/build/generated/autolinking/src/main/jni/Android-autolinking.cmake:21 (add_subdirectory):
+C/C++:   add_subdirectory given source
+C/C++:   "C:/NOrTabs/node_modules/react-native-webview/android/build/generated/source/codegen/jni/"
+C/C++:   which is not an existing directory.
+C/C++: Call Stack (most recent call first):
+C/C++:   C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:94 (include)
+C/C++:   CMakeLists.txt:31 (include)
+C/C++: CMake Error at C:/NOrTabs/android/app/build/generated/autolinking/src/main/jni/Android-autolinking.cmake:22 (add_subdirectory):
+C/C++:   add_subdirectory given source
+C/C++:   "C:/NOrTabs/node_modules/react-native-worklets/android/build/generated/source/codegen/jni/"
+C/C++:   which is not an existing directory.
+C/C++: Call Stack (most recent call first):
+C/C++:   C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:94 (include)
+C/C++:   CMakeLists.txt:31 (include)
+C/C++: CMake Error at C:/NOrTabs/android/app/build/generated/autolinking/src/main/jni/Android-autolinking.cmake:23 (add_subdirectory):
+C/C++:   add_subdirectory given source
+C/C++:   "C:/NOrTabs/node_modules/react-native-nitro-modules/android/build/generated/source/codegen/jni/"
+C/C++:   which is not an existing directory.
+C/C++: Call Stack (most recent call first):
+C/C++:   C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:94 (include)
+C/C++:   CMakeLists.txt:31 (include)
+C/C++: CMake Error at C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:97 (target_link_libraries):
+C/C++:   Cannot specify link libraries for target "react_codegen_rnasyncstorage"
+C/C++:   which is not built by this project.
+C/C++: Call Stack (most recent call first):
+C/C++:   CMakeLists.txt:31 (include)
+C/C++: ninja: error: rebuilding 'build.ninja': subcommand failed
+
+[Incubating] Problems report is available at: file:///C:/NOrTabs/android/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:externalNativeBuildCleanDebug'.
+> com.android.ide.common.process.ProcessException: ninja: Entering directory `C:\NOrTabs\android\app\.cxx\Debug\3t04p50r\armeabi-v7a'
+  [0/2] Re-checking globbed directories...
+  [1/2] Re-running CMake...
+  -- Configuring incomplete, errors occurred!
+  See also "C:/NOrTabs/android/app/.cxx/Debug/3t04p50r/armeabi-v7a/CMakeFiles/CMakeOutput.log".
+  See also "C:/NOrTabs/android/app/.cxx/Debug/3t04p50r/armeabi-v7a/CMakeFiles/CMakeError.log".
+  FAILED: build.ninja
+  C:\Users\27719\AppData\Local\Android\Sdk\cmake\3.22.1\bin\cmake.exe --regenerate-during-build -SC:\NOrTabs\node_modules\react-native\ReactAndroid\cmake-utils\default-app-setup -BC:\NOrTabs\android\app\.cxx\Debug\3t04p50r\armeabi-v7a
+
+  C++ build system [clean] failed while executing:
+      @echo off
+      "C:\\Users\\27719\\AppData\\Local\\Android\\Sdk\\cmake\\3.22.1\\bin\\ninja.exe" ^
+        -C ^
+        "C:\\NOrTabs\\android\\app\\.cxx\\Debug\\3t04p50r\\armeabi-v7a" ^
+        clean
+    from C:\NOrTabs\android\app
+  -- GLOB mismatch!
+  -- GLOB mismatch!
+  -- GLOB mismatch!
+  -- GLOB mismatch!
+  -- GLOB mismatch!
+  -- GLOB mismatch!
+  -- GLOB mismatch!
+  -- GLOB mismatch!
+  -- GLOB mismatch!
+  CMake Error at C:/NOrTabs/android/app/build/generated/autolinking/src/main/jni/Android-autolinking.cmake:9 (add_subdirectory):
+    add_subdirectory given source
+    "C:/NOrTabs/node_modules/@react-native-async-storage/async-storage/android/build/generated/source/codegen/jni/"
+    which is not an existing directory.
+  Call Stack (most recent call first):
+    C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:94 (include)
+    CMakeLists.txt:31 (include)
+
+
+  CMake Error at C:/NOrTabs/android/app/build/generated/autolinking/src/main/jni/Android-autolinking.cmake:10 (add_subdirectory):
+    add_subdirectory given source
+    "C:/NOrTabs/node_modules/@shopify/react-native-skia/android/build/generated/source/codegen/jni/"
+    which is not an existing directory.
+  Call Stack (most recent call first):
+    C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:94 (include)
+    CMakeLists.txt:31 (include)
+
+
+  CMake Error at C:/NOrTabs/android/app/build/generated/autolinking/src/main/jni/Android-autolinking.cmake:13 (add_subdirectory):
+    add_subdirectory given source
+    "C:/NOrTabs/node_modules/react-native-gesture-handler/android/build/generated/source/codegen/jni/"
+    which is not an existing directory.
+  Call Stack (most recent call first):
+    C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:94 (include)
+    CMakeLists.txt:31 (include)
+
+
+  CMake Error at C:/NOrTabs/android/app/build/generated/autolinking/src/main/jni/Android-autolinking.cmake:15 (add_subdirectory):
+    add_subdirectory given source
+    "C:/NOrTabs/node_modules/react-native-reanimated/android/build/generated/source/codegen/jni/"
+    which is not an existing directory.
+  Call Stack (most recent call first):
+    C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:94 (include)
+    CMakeLists.txt:31 (include)
+
+
+  CMake Error at C:/NOrTabs/android/app/build/generated/autolinking/src/main/jni/Android-autolinking.cmake:20 (add_subdirectory):
+    add_subdirectory given source
+    "C:/NOrTabs/node_modules/react-native-view-shot/android/build/generated/source/codegen/jni/"
+    which is not an existing directory.
+  Call Stack (most recent call first):
+    C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:94 (include)
+    CMakeLists.txt:31 (include)
+
+
+  CMake Error at C:/NOrTabs/android/app/build/generated/autolinking/src/main/jni/Android-autolinking.cmake:21 (add_subdirectory):
+    add_subdirectory given source
+    "C:/NOrTabs/node_modules/react-native-webview/android/build/generated/source/codegen/jni/"
+    which is not an existing directory.
+  Call Stack (most recent call first):
+    C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:94 (include)
+    CMakeLists.txt:31 (include)
+
+
+  CMake Error at C:/NOrTabs/android/app/build/generated/autolinking/src/main/jni/Android-autolinking.cmake:22 (add_subdirectory):
+    add_subdirectory given source
+    "C:/NOrTabs/node_modules/react-native-worklets/android/build/generated/source/codegen/jni/"
+    which is not an existing directory.
+  Call Stack (most recent call first):
+    C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:94 (include)
+    CMakeLists.txt:31 (include)
+
+
+  CMake Error at C:/NOrTabs/android/app/build/generated/autolinking/src/main/jni/Android-autolinking.cmake:23 (add_subdirectory):
+    add_subdirectory given source
+    "C:/NOrTabs/node_modules/react-native-nitro-modules/android/build/generated/source/codegen/jni/"
+    which is not an existing directory.
+  Call Stack (most recent call first):
+    C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:94 (include)
+    CMakeLists.txt:31 (include)
+
+
+  CMake Error at C:/NOrTabs/node_modules/react-native/ReactAndroid/cmake-utils/ReactNative-application.cmake:97 (target_link_libraries):
+    Cannot specify link libraries for target "react_codegen_rnasyncstorage"
+    which is not built by this project.
+  Call Stack (most recent call first):
+    CMakeLists.txt:31 (include)
+
+
+  ninja: error: rebuilding 'build.ninja': subcommand failed
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 9.0.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/8.14.3/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 21s
+61 actionable tasks: 37 executed, 24 up-to-date

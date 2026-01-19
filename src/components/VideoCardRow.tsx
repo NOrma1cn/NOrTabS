@@ -1,7 +1,9 @@
 import React, { useRef } from 'react';
-import { View, Text, StyleSheet, Image, Pressable, Animated } from 'react-native';
+import { View, Text, StyleSheet, Pressable, Animated } from 'react-native';
 import { VideoCard } from '../types/video';
 import { colors } from '../theme/colors';
+import SmartImage from '@components/SmartImage';
+import { useReducedMotionFlag } from '../utils/motion';
 
 interface Props {
   video: VideoCard;
@@ -10,8 +12,13 @@ interface Props {
 
 export default function VideoCardRow({ video, onPress }: Props) {
   const scale = useRef(new Animated.Value(1)).current;
+  const reduceMotion = useReducedMotionFlag();
 
   const handlePressIn = () => {
+    if (reduceMotion) {
+      scale.setValue(1);
+      return;
+    }
     Animated.spring(scale, {
       toValue: 0.97,
       useNativeDriver: true,
@@ -21,6 +28,10 @@ export default function VideoCardRow({ video, onPress }: Props) {
   };
 
   const handlePressOut = () => {
+    if (reduceMotion) {
+      scale.setValue(1);
+      return;
+    }
     Animated.spring(scale, {
       toValue: 1,
       useNativeDriver: true,
@@ -37,7 +48,7 @@ export default function VideoCardRow({ video, onPress }: Props) {
     <Animated.View style={[styles.card, { transform: [{ scale }] }]}> 
       <Pressable android_ripple={{ color: 'rgba(255,255,255,0.06)' }} onPressIn={handlePressIn} onPressOut={handlePressOut} onPress={handlePress} style={styles.pressable}>
         <View style={styles.thumbnailContainer}>
-          <Image source={{ uri: video.cover }} style={styles.thumbnail} resizeMode="cover" />
+          <SmartImage uri={video.cover} variant="cover" style={styles.thumbnail} resizeMode="cover" />
           <View style={styles.durationPill}>
             <Text style={styles.durationText}>{formatDuration(video.duration)}</Text>
           </View>

@@ -1,0 +1,14 @@
+{
+  "name": "expo-media3-player",
+  "version": "1.0.0",
+  "main": "index.tsx",
+  "types": "index.tsx",
+  "description": "Expo module for Android Media3 (ExoPlayer) video playback",
+  "author": "NOrTabs",
+  "license": "MIT",
+  "peerDependencies": {
+    "expo": "*",
+    "react": "*",
+    "react-native": "*"
+  }
+}

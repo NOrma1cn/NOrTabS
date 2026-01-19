@@ -1,11 +1,13 @@
+import { FlashList } from '@shopify/flash-list';
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
-import { View, StyleSheet, Text, Image, Pressable, ScrollView, useWindowDimensions, FlatList } from 'react-native';
+import { View, StyleSheet, Text, Pressable, ScrollView, useWindowDimensions } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/RootNavigator';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors } from '../theme/colors';
 import { checkLogin, fetchFavFolders, fetchFavResources, fetchFavResourcesPage, fetchToViewList, type FavFolderItem } from '../api/bilibili';
+import SmartImage from '@components/SmartImage';
 
 type Privacy = 'public' | 'private' | undefined;
 interface PlaylistItem {
@@ -25,6 +27,8 @@ interface VideoItem {
   cover: string;
   durationSec: number;
 }
+
+const FALLBACK_COVER = 'https://i0.hdslb.com/bfs/archive/121008544c092661c94411135293d052d96c1410.jpg';
 
 export default function FavoritesScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -93,9 +97,9 @@ export default function FavoritesScreen() {
       const hasToView = prev.find((p) => p.id === 'toview');
       return hasToView ? [hasToView, ...mapped] : mapped;
     });
-    // 懒加载无封面的收藏夹封面（取首个视频封面），限制数量避免过多请求
+    // 懒加载无封面的收藏夹封面（取首个视频封面），多取一些避免列表空白
     try {
-      const targets = mapped.filter((p) => !p.cover && p.id !== 'toview').slice(0, 6);
+      const targets = mapped.filter((p) => !p.cover && p.id !== 'toview').slice(0, 20);
       for (const p of targets) {
         const mediaId = Number(p.id);
         if (!mediaId) continue;
@@ -218,7 +222,7 @@ export default function FavoritesScreen() {
           {playlists.map((pl) => (
             <Pressable key={pl.id} style={[styles.plItem, pl.id === activeId && styles.plItemActive]} onPress={() => onSelectPlaylist(pl.id)}>
               {pl.cover ? (
-                <Image source={{ uri: pl.cover }} style={styles.plThumb} />
+                <SmartImage uri={pl.cover} variant="cover" style={styles.plThumb} />
               ) : (
                 <View style={styles.plIconBox}>
                   <MaterialCommunityIcons name={(pl.icon || 'folder-music') as any} size={22} color={colors.textSecondary} />
@@ -238,11 +242,11 @@ export default function FavoritesScreen() {
 
       <View style={styles.main}>
         <View style={styles.headerRow}>
-          <Image source={{ uri: headerCover || active?.cover || 'https://i0.hdslb.com/bfs/archive/121008544c092661c94411135293d052d96c1410.jpg' }} style={styles.coverLarge} />
+          <SmartImage uri={headerCover || active?.cover || FALLBACK_COVER} variant="cover" style={styles.coverLarge} />
           <View style={styles.headerInfo}>
             <Text style={styles.headerTitle}>{active?.title || '收藏夹'}</Text>
             <View style={styles.userRow}>
-              <Image source={{ uri: 'https://i0.hdslb.com/bfs/face/member/noface.jpg' }} style={styles.userAvatar} />
+              <SmartImage uri="https://i0.hdslb.com/bfs/face/member/noface.jpg" variant="avatar" style={styles.userAvatar} />
               <Text style={styles.userName}>{username || '—'}</Text>
             </View>
             <View style={styles.statsRow}>
@@ -266,7 +270,7 @@ export default function FavoritesScreen() {
             </View>
           </View>
         </View>
-        <FlatList
+        <FlashList
           style={styles.list}
           data={videos}
           keyExtractor={(item) => item.id}
@@ -284,7 +288,7 @@ export default function FavoritesScreen() {
                 <MaterialCommunityIcons name="play" size={16} color={colors.textPrimary} style={styles.playIcon} />
               </View>
               <View style={styles.colThumb}>
-                <Image source={{ uri: item.cover }} style={styles.videoThumb} />
+                <SmartImage uri={item.cover || active?.cover || headerCover || FALLBACK_COVER} variant="cover" style={styles.videoThumb} />
                 <View style={styles.timeBadge}><Text style={styles.timeText}>{formatDuration(item.durationSec)}</Text></View>
               </View>
               <View style={styles.colInfo}>

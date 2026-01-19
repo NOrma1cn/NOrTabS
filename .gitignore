@@ -32,6 +32,7 @@ yarn-error.*
 
 # local env files
 .env*.local
+.env
 
 # typescript
 *.tsbuildinfo
@@ -39,3 +40,56 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# IDE & Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# AI assistants
+.claude/
+.kiro/
+.claudecodeignore
+tmpclaude-*
+CLAUDE.md
+AGENTS.md
+
+# Temp files
+*.log
+terminal-log.txt
+noop.txt
+nul
+*_temp.txt
+
+# Test files (optional, remove if you want to track)
+TestPad.tsx
+test-*.js
+
+# Assets (if binary/large files not needed in repo)
+assets/
+
+# Android build artifacts (if you keep /android)
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+
+# Misc
+*.bak
+*.tmp
+
+# Android build outputs (modules)
+**/.cxx/
+**/.gradle/
+**/build/
+**/captures/
+**/*.apk
+**/*.aab
+**/*.apks
+**/*.keystore
+**/*.jks
+**/*.hprof
+**/local.properties

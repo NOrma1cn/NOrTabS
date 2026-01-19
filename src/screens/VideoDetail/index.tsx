@@ -1,697 +1,296 @@
-import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
-import { View, Text, StyleSheet, useWindowDimensions, Animated, Alert, Pressable, Easing } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+﻿/**
+ * VideoDetailScreen - 视频详情页
+ * 重构版本：使用 hooks 拆分业务逻辑
+ */
+
+import React, { useEffect, useState, useRef, useCallback } from 'react';
+import { View, Text, StyleSheet, useWindowDimensions, Animated, Pressable } from 'react-native';
+import { WebView } from 'react-native-webview';
+import ReAnimated from 'react-native-reanimated';
 import { useRoute, useNavigation, RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { WebView } from 'react-native-webview';
+import { useSettings } from '../../config/useSettings';
 import { colors } from '../../theme/colors';
-import type { RootStackParamList } from '../../navigation/RootNavigator';
-import {
-  fetchVideoDetail,
-  fetchVideoPlayUrl,
-  fetchVideoPlayUrlDetail,
-  fetchDanmakuXml,
-  fetchReplies,
-  fetchHotReplies,
-  fetchVideoTags,
-  fetchUpStats,
-  checkLogin,
-} from '../../api/bilibili';
-import { fetchVideoPlayDash, fetchVideoRelated } from '../../api/bilibili';
+import type { RootStackParamList, SourceLayout } from '../../navigation/RootNavigator';
+import { fetchVideoRelated } from '../../api/bilibili';
 import type { VideoCard } from '../../types/video';
+import Video from 'react-native-video';
+
+// 组件
 import { FocusPlayer } from './FocusPlayer';
 import { Sidebar } from './Sidebar';
 import { InfoBlock } from './InfoBlock';
 import { RandomCommentTickerCard } from './InfoCards/RandomCommentTickerCard';
+import { AmbientGlowWebView } from './AmbientGlowWebView';
+import { AmbientGlow } from '../../components/player/AmbientGlow';
+import { Media3Player as NativeMedia3Player } from '../../../modules/expo-media3-player';
+import { Media3Player } from '../../components/player';
+import type { NativePlayerRef } from '../../components/player';
+import { getDashDirectUrls, type CodecPreference } from '../../utils/dashMpd';
+
+// Hooks
+import {
+  useVideoDetail,
+  useComments,
+  useDanmaku,
+  useHeartbeat,
+  useSubtitle,
+  useFlyAnimation,
+  useDashPlayer,
+  useFullscreen,
+  type CommentItem,
+  type PageInfo,
+  type CollectionItem,
+} from './hooks';
 
 type Route = RouteProp<RootStackParamList, 'VideoDetail'>;
 type Navigation = NativeStackNavigationProp<RootStackParamList, 'VideoDetail'>;
-
-interface DetailState {
-  title: string;
-  desc: string;
-  upName: string;
-  play: number;
-  danmaku: number;
-  aid?: number;
-  cid?: number;
-  tag?: string;
-  duration?: number;
-  upMid?: number;
-  upFans?: number;
-}
-
-interface PageInfo {
-  cid: number;
-  page: number;
-  part: string;
-  duration?: number;
-}
-
-interface CollectionItem {
-  aid?: number;
-  bvid?: string;
-  cid?: number;
-  title: string;
-  cover?: string;
-  duration?: number;
-  index?: number;
-}
-
-interface DanmakuConfig {
-  opacity: number;
-  area: number;
-  density: number;
-  blockScroll: boolean;
-  blockTop: boolean;
-  blockBottom: boolean;
-  blockColor: boolean;
-}
-
-const DEFAULT_DANMAKU_CONFIG: DanmakuConfig = {
-  opacity: 1,
-  area: 1,
-  density: 0,
-  blockScroll: false,
-  blockTop: false,
-  blockBottom: false,
-  blockColor: false,
-};
-
-interface DanmakuItem {
-  time: number;
-  text: string;
-  color: string;
-  mode: number;
-  size: number;
-  uidHash?: string;
-}
-
-interface CommentItem {
-  id: number;
-  uname: string;
-  avatar?: string;
-  message: string;
-  ctime: number;
-  like: number;
-  rcount?: number;
-  previewAvatars?: string[];
-  previewReplies?: Array<{
-    id: number;
-    uname: string;
-    avatar?: string;
-    message: string;
-    ctime: number;
-    like: number;
-    rcount?: number;
-    parentId?: number;
-    replyToName?: string;
-  }>;
-}
-
-function mapReplyToCommentItem(r: any): CommentItem {
-  const previewAvatars = Array.isArray(r?.replies)
-    ? (r.replies as any[])
-        .map((rr: any) => rr?.member?.avatar || rr?.member?.face || '')
-        .filter(Boolean)
-        .slice(0, 3)
-    : [];
-  const previewReplies = Array.isArray(r?.replies)
-    ? (r.replies as any[])
-        .map((rr: any) => ({
-          id: rr?.rpid,
-          uname: rr?.member?.uname || '匿名用户',
-          avatar: rr?.member?.avatar || rr?.member?.face || '',
-          message: rr?.content?.message || '',
-          ctime: rr?.ctime || 0,
-          like: rr?.like || 0,
-          rcount: typeof rr?.rcount === 'number' ? rr.rcount : undefined,
-          parentId:
-            typeof rr?.parent === 'number'
-              ? rr.parent
-              : typeof rr?.parent_rpid === 'number'
-              ? rr.parent_rpid
-              : undefined,
-          replyToName:
-            (typeof rr?.reply_control?.reply_to_name === 'string' && rr.reply_control.reply_to_name) ||
-            (typeof rr?.reply_control?.reply_to_uname === 'string' && rr.reply_control.reply_to_uname) ||
-            undefined,
-        }))
-        .filter((x: any) => x && typeof x.id === 'number')
-        .slice(0, 3)
-    : [];
-  return {
-    id: r.rpid,
-    uname: r.member?.uname || '匿名用户',
-    avatar: r.member?.avatar || r.member?.face || '',
-    message: r.content?.message || '',
-    ctime: r.ctime || 0,
-    like: r.like || 0,
-    rcount: typeof r?.rcount === 'number' ? r.rcount : undefined,
-    previewAvatars,
-    previewReplies,
-  };
-}
 
 export const VideoDetailScreen: React.FC = () => {
   const route = useRoute<Route>();
   const navigation = useNavigation<Navigation>();
   const { width, height } = useWindowDimensions();
-  const webRef = useRef<WebView>(null);
+  const playerRef = useRef<WebView>(null);
+  const nativePlayerRef = useRef<NativePlayerRef>(null);
+  const { settings } = useSettings();
 
-  const video = route.params?.video as VideoCard | undefined;
+  // 使用原生播放器开关（临时测试用）
+  const useNativePlayer = true;
+
+  const initialVideo = route.params?.video as VideoCard | undefined;
+  const sourceLayout = route.params?.sourceLayout as SourceLayout | undefined;
+
+  // 使用 state 管理当前视频，避免 navigation.replace 导致组件卸载
+  const [currentVideo, setCurrentVideo] = useState<VideoCard | undefined>(initialVideo);
+  // 当路由参数变化时同步（首次进入或外部导航）
+  useEffect(() => {
+    if (initialVideo) {
+      setCurrentVideo(initialVideo);
+    }
+  }, [initialVideo?.bvid, initialVideo?.aid]);
+
+  const video = currentVideo;
   const isNarrow = width < 1200;
 
-  const initialAid = typeof video?.aid === 'number' && video.aid > 0 ? video.aid : undefined;
-  const [resolvedAid, setResolvedAid] = useState<number | undefined>(initialAid);
+  // 计算播放器尺寸（需要在 useFullscreen 之前）
+  const playerHeight = isNarrow ? width * 9 / 16 : (width * 0.75) * 9 / 16;
+  const sidebarWidth = isNarrow ? 0 : width * 0.25;
+  const playerWidth = width - sidebarWidth;
+  const metadataHeight = height - playerHeight;
 
-  // 状态
-  const [detail, setDetail] = useState<DetailState>({
-    title: video?.title || '',
-    desc: '',
-    upName: video?.upName || '',
-    play: video?.play || 0,
-    danmaku: video?.danmaku || 0,
-    aid: typeof video?.aid === 'number' && video.aid > 0 ? video.aid : undefined,
-    tag: video?.tag,
-    duration: video?.duration,
-    upMid: undefined,
-    upFans: undefined,
+  // 全屏（带推挤动画）- 需要在其他依赖 toggleFullscreen 的 hooks 之前
+  // 当使用原生播放器时，传入一个空的 ref，避免向 WebView 发送消息
+  const {
+    isFullscreen,
+    isPipActive,
+    isPipCompact,
+    showPlayerUI,
+    isAnimating,
+    showSidebar,
+    toggleFullscreen,
+    toggleSidebar,
+    enterPip,
+    exitPip,
+    handleFullscreenExitComplete,
+    playerAnimatedStyle,
+    uiInverseStyle,
+    sidebarAnimatedStyle,
+    metadataAnimatedStyle,
+    pipContainerStyle,
+    pipContentStyle,
+  } = useFullscreen({
+    playerRef: useNativePlayer ? { current: null } : playerRef,
+    initialWidth: playerWidth,
+    initialHeight: playerHeight,
+    sidebarWidth,
+    metadataHeight,
   });
 
-  const commentOid = useMemo(() => {
-    if (typeof detail?.aid === 'number' && detail.aid > 0) return detail.aid;
-    if (typeof resolvedAid === 'number' && resolvedAid > 0) return resolvedAid;
-    if (typeof initialAid === 'number' && initialAid > 0) return initialAid;
-    return undefined;
-  }, [detail?.aid, resolvedAid, initialAid]);
-  const [pages, setPages] = useState<PageInfo[]>([]);
-  const [collectionTitle, setCollectionTitle] = useState<string | undefined>(undefined);
-  const [collectionItems, setCollectionItems] = useState<CollectionItem[]>([]);
-  const [danmakuConfig, setDanmakuConfig] = useState<DanmakuConfig>(DEFAULT_DANMAKU_CONFIG);
-  const [playUrl, setPlayUrl] = useState<string>('');
-  const [playUrlTried, setPlayUrlTried] = useState(false);
-  const [qualities, setQualities] = useState<Array<{ qn: number; label: string }>>([]);
-  const [selectedQn, setSelectedQn] = useState<number | null>(null);
-  const qualityLabel = useMemo(() => {
-    const qn = selectedQn;
-    if (!qn) return qualities[0]?.label;
-    const found = qualities.find((q) => q.qn === qn);
-    return found?.label || qualities[0]?.label;
-  }, [qualities, selectedQn]);
-  const [isLogin, setIsLogin] = useState(false);
-  const [danmakus, setDanmakus] = useState<DanmakuItem[]>([]);
-  const [comments, setComments] = useState<CommentItem[]>([]);
-  const [commentsSort, setCommentsSort] = useState<0 | 2>(2);
-  const [commentsPage, setCommentsPage] = useState(1);
-  const [commentsHasMore, setCommentsHasMore] = useState(false);
-  const [commentsLoadingMore, setCommentsLoadingMore] = useState(false);
-  const [tickerComments, setTickerComments] = useState<CommentItem[]>([]);
-  const [tickerActive, setTickerActive] = useState<CommentItem | null>(null);
-  const [pinnedComment, setPinnedComment] = useState<CommentItem | null>(null);
-  const [bgmTag, setBgmTag] = useState<{
-    tagName: string;
-    musicId?: string;
-    jumpUrl?: string;
-  } | null>(null);
-  const [commentsLoading, setCommentsLoading] = useState(false);
-  const [commentsError, setCommentsError] = useState<string | null>(null);
-  const [commentsTotal, setCommentsTotal] = useState<number | null>(null);
-  const [showDanmaku, setShowDanmaku] = useState(true);
-  const [webReady, setWebReady] = useState(false);
-  const [upNext, setUpNext] = useState<VideoCard[]>([]);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [coverVisible, setCoverVisible] = useState(true);
-  const [sidebarMode, setSidebarMode] = useState<'upnext' | 'desc' | 'comments' | 'music'>('upnext');
-  const [musicIsPlaying, setMusicIsPlaying] = useState(false);
+  // Refs
+  const rootRef = useRef<View>(null);
+  const videoContainerRef = useRef<View>(null);
   const coverOpacity = useRef(new Animated.Value(1)).current;
-  const cycleQualityRef = useRef<() => void>(() => {});
-  const lastTimeRef = useRef<number>(0);
-  const [useDash, setUseDash] = useState(false);
 
-  // 当切换到新视频时，重置侧边栏模式和评论状态
+  // 溢光层使用的视频帧颜色数据
+  const [glowColors, setGlowColors] = useState<number[][] | null>(null);
+  const [coverVisible, setCoverVisible] = useState(true);
+  const [sidebarMode, setSidebarMode] = useState<'upnext' | 'desc' | 'comments' | 'music' | 'subtitle'>('upnext');
+  const [musicIsPlaying, setMusicIsPlaying] = useState(false);
+  const [upNext, setUpNext] = useState<VideoCard[]>([]);
+  const [autoplayVisible, setAutoplayVisible] = useState(false);
+  const [autoplayCountdown, setAutoplayCountdown] = useState(0);
+  const autoplayTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // 溢光层使用的视频 URL（从播放器同步）
+  const [glowVideoUrl, setGlowVideoUrl] = useState<string | null>(null);
+
+  // ===== Hooks =====
+
+  // 视频详情
+  const {
+    detail,
+    commentOid,
+    pages,
+    collectionTitle,
+    collectionItems,
+    tickerComments,
+    setTickerComments,
+    bgmTag,
+    subtitles,
+    hasSubtitle,
+    merged,
+    updateCid,
+  } = useVideoDetail({ video });
+
+  // DASH 播放器
+  const {
+    playUrl,
+    qualityLabel,
+    audioDebug,
+    playError,
+    setPlayError,
+    webReady,
+    setWebReady,
+    mid,
+    csrf,
+    sendToWeb,
+    buildQualityOptions,
+    handleSelectQuality,
+    handleActualQuality,
+    handleAudioInfo,
+    updateTime,
+    resetPlayer,
+    setVideoMuted,
+    lastTimeRef,
+    dashData,
+    selectedQn,
+    referer,
+    cookieHeader,
+  } = useDashPlayer({
+    bvid: video?.bvid,
+    cid: detail.cid,
+    playerRef,
+    settings,
+  });
+
+  // 弹幕
+  const {
+    danmakus,
+    showDanmaku,
+    setShowDanmaku,
+    danmakuConfig,
+    resetDanmaku,
+  } = useDanmaku({ cid: detail.cid, settings });
+
+  // 评论
+  const {
+    commentsSort,
+    setCommentsSort,
+    commentsHasMore,
+    commentsLoadingMore,
+    commentsLoading,
+    commentsError,
+    commentsTotal,
+    pinnedComment,
+    setPinnedComment,
+    tickerActive,
+    displayComments,
+    handleLoadMoreComments,
+    handleTickerActiveChange,
+    resetComments,
+  } = useComments({
+    commentOid,
+    sidebarMode,
+    tickerComments,
+    setTickerComments,
+  });
+
+  // 字幕
+  const {
+    showSubtitle,
+    setShowSubtitle,
+    subtitleContent,
+  } = useSubtitle({
+    subtitles,
+    bvid: video?.bvid,
+    webReady,
+    sendToWeb,
+  });
+
+  // 心跳上报
+  useHeartbeat({
+    aid: detail.aid,
+    cid: detail.cid,
+    bvid: video?.bvid,
+    mid,
+    webReady,
+    csrf,
+    getCurrentTime: () => lastTimeRef.current,
+  });
+
+  // 飞入动画
+  const {
+    flyAnimDone,
+    flyingCoverAnimStyle,
+    handleRootLayout,
+    forceComplete,
+  } = useFlyAnimation({
+    sourceLayout,
+    rootRef,
+    videoContainerRef,
+  });
+
+  // ===== Effects =====
+
+  // 切换视频时重置状态
   useEffect(() => {
     setSidebarMode('upnext');
-    setComments([]);
-    setCommentsPage(1);
-    setCommentsHasMore(false);
-    setCommentsLoadingMore(false);
-    setCommentsError(null);
-    setCommentsLoading(false);
-    setCommentsTotal(null);
-    setCommentsSort(2);
-    setResolvedAid(typeof video?.aid === 'number' && video.aid > 0 ? video.aid : undefined);
-    setTickerComments([]);
-    setTickerActive(null);
-    setPinnedComment(null);
-    setBgmTag(null);
-    setDetail((prev) => ({
-      ...prev,
-      aid: typeof video?.aid === 'number' && video.aid > 0 ? video.aid : undefined,
-    }));
+    resetComments();
+    resetPlayer();
+    resetDanmaku();
+    setAutoplayVisible(false);
+    setAutoplayCountdown(0);
   }, [video?.bvid, video?.aid]);
 
+  // 导航离开时强制完成动画
   useEffect(() => {
-    if (sidebarMode !== 'comments') {
-      setPinnedComment(null);
-    }
-  }, [sidebarMode]);
+    const unsubscribe = navigation.addListener('beforeRemove', forceComplete);
+    return unsubscribe;
+  }, [navigation, forceComplete]);
 
-  const musicAid = useMemo(() => {
-    if (typeof video?.aid === 'number' && video.aid > 0) return video.aid;
-    if (typeof detail?.aid === 'number' && detail.aid > 0) return detail.aid;
-    return undefined;
-  }, [detail?.aid, video?.aid]);
-
-  // 合并视频信息
-  const merged = useMemo(
-    () => ({
-      title: detail.title || video?.title || '',
-      desc: detail.desc || '',
-      upName: detail.upName || video?.upName || '',
-      play: detail.play || video?.play || 0,
-      danmaku: detail.danmaku || video?.danmaku || 0,
-      tag: detail.tag || video?.tag || '',
-      duration: detail.duration || video?.duration || 0,
-    }),
-    [detail, video]
-  );
-
-  // 获取视频详情
+  // 音乐播放时静音视频
   useEffect(() => {
-    if (!video?.bvid) return;
+    setVideoMuted(musicIsPlaying);
+  }, [musicIsPlaying, setVideoMuted]);
 
-    let cancelled = false;
+  // 弹幕同步到 WebView
+  useEffect(() => {
+    if (!webReady) return;
+    sendToWeb({ type: 'danmaku', payload: danmakus });
+  }, [webReady, danmakus, sendToWeb]);
 
-    (async () => {
-      try {
-        const res = await fetchVideoDetail(video.bvid);
-        if (res) {
-          if (cancelled) return;
-          const aidFromDetail = typeof (res as any).aid === 'number' ? ((res as any).aid as number) : undefined;
-          if (aidFromDetail && aidFromDetail > 0) {
-            setResolvedAid((prev) => (prev && prev > 0 ? prev : aidFromDetail));
-          }
-          const pagesData: any[] = ((res as any).pages || []) as any[];
-          const ownerMid = res.owner?.mid;
-          setDetail({
-            title: res.title || video.title,
-            desc: res.desc || '',
-            upName: res.owner?.name || video.upName,
-            play: res.stat?.view ?? video.play,
-            danmaku: res.stat?.danmaku ?? video.danmaku,
-            aid: typeof (res as any).aid === 'number' ? ((res as any).aid as number) : undefined,
-            cid: pagesData[0]?.cid,
-            tag: res.tname,
-            duration: res.duration,
-            upMid: ownerMid,
-            upFans: undefined,
-          });
-
-          // 进入视频后立刻预拉取热评（失败回退普通评论），避免依赖链导致必须点击才触发
-          const oid = aidFromDetail;
-          if (oid && oid > 0) {
-            console.log('[TICKER_PREFETCH] start', { oid });
-            try {
-              const hot = await fetchHotReplies({ oid, type: 1, pn: 1, ps: 20 });
-              if (!cancelled) {
-                const hotList: any[] = hot?.replies || [];
-                const hotMapped: CommentItem[] = hotList.map(mapReplyToCommentItem);
-                console.log('[TICKER_PREFETCH] hot ok', { oid, count: hotMapped.length });
-                if (hotMapped.length > 0) {
-                  setTickerComments(hotMapped);
-                } else {
-                  const data = await fetchReplies({ oid, type: 1, pn: 1, ps: 20 });
-                  if (!cancelled) {
-                    const list: any[] = data?.replies || [];
-                    const mapped: CommentItem[] = list.map(mapReplyToCommentItem).sort((a, b) => b.like - a.like);
-                    console.log('[TICKER_PREFETCH] fallback replies ok', { oid, count: mapped.length });
-                    setTickerComments(mapped);
-                  }
-                }
-              }
-            } catch (e: any) {
-              console.log('[TICKER_PREFETCH] hot failed', { oid, message: e?.message || String(e) });
-              try {
-                const data = await fetchReplies({ oid, type: 1, pn: 1, ps: 20 });
-                if (!cancelled) {
-                  const list: any[] = data?.replies || [];
-                  const mapped: CommentItem[] = list.map(mapReplyToCommentItem).sort((a, b) => b.like - a.like);
-                  console.log('[TICKER_PREFETCH] fallback replies ok', { oid, count: mapped.length });
-                  setTickerComments(mapped);
-                }
-              } catch (e2: any) {
-                console.log('[TICKER_PREFETCH] fallback replies failed', { oid, message: e2?.message || String(e2) });
-              }
-            }
-          }
-
-          // 进入视频后拉取 tags（用于听歌识曲 bgm）
-          if (oid && oid > 0) {
-            (async () => {
-              try {
-                const tags = await fetchVideoTags(oid);
-                if (cancelled) return;
-                const bgm = (tags || []).find((t) => t?.tag_type === 'bgm' && typeof t?.tag_name === 'string');
-                if (bgm && typeof bgm.tag_name === 'string' && bgm.tag_name) {
-                  setBgmTag({
-                    tagName: bgm.tag_name,
-                    musicId: typeof bgm.music_id === 'string' ? bgm.music_id : undefined,
-                    jumpUrl: typeof bgm.jump_url === 'string' ? bgm.jump_url : undefined,
-                  });
-                }
-              } catch (e) {
-                // ignore
-              }
-            })();
-          }
-
-          setPages(
-            pagesData.map((p: any, index: number) => ({
-              cid: p.cid,
-              page: typeof p.page === 'number' ? p.page : index + 1,
-              part: typeof p.part === 'string' ? p.part : '',
-              duration: typeof p.duration === 'number' ? p.duration : undefined,
-            }))
-          );
-
-          const ugcSeason: any = (res as any).ugc_season;
-          if (ugcSeason && Array.isArray(ugcSeason.sections)) {
-            const episodes: CollectionItem[] = [];
-            ugcSeason.sections.forEach((section: any) => {
-              const eps: any[] = Array.isArray(section.episodes) ? section.episodes : [];
-              eps.forEach((ep: any) => {
-                const arc: any = ep.archive || ep.arc || {};
-                const aid = typeof ep.aid === 'number' ? ep.aid : arc.aid;
-                const bvid = typeof ep.bvid === 'string' && ep.bvid ? ep.bvid : arc.bvid;
-                const cid = typeof ep.cid === 'number' ? ep.cid : arc.cid;
-                const title = (ep.title as string) || (arc.title as string) || '';
-                const cover = (ep.pic as string) || (arc.pic as string) || '';
-                const duration =
-                  typeof ep.duration === 'number'
-                    ? ep.duration
-                    : typeof arc.duration === 'number'
-                    ? arc.duration
-                    : undefined;
-                const index =
-                  typeof ep.index === 'number'
-                    ? ep.index
-                    : (typeof ep.episode_id === 'number' ? ep.episode_id : undefined);
-
-                if (!aid && !bvid) return;
-                episodes.push({
-                  aid: typeof aid === 'number' ? aid : undefined,
-                  bvid: typeof bvid === 'string' ? bvid : undefined,
-                  cid: typeof cid === 'number' ? cid : undefined,
-                  title,
-                  cover,
-                  duration,
-                  index,
-                });
-              });
-            });
-
-            const seen = new Set<string>();
-            const deduped = episodes.filter((ep) => {
-              const key = ep.bvid || (ep.aid ? String(ep.aid) : '');
-              if (!key) return false;
-              if (seen.has(key)) return false;
-              seen.add(key);
-              return true;
-            });
-
-            setCollectionItems(deduped);
-            setCollectionTitle(
-              (typeof ugcSeason.title === 'string' && ugcSeason.title) ||
-                (typeof ugcSeason.name === 'string' && ugcSeason.name) ||
-                undefined
-            );
-          } else {
-            setCollectionItems([]);
-            setCollectionTitle(undefined);
-          }
-
-          if (ownerMid) {
-            try {
-              const up = await fetchUpStats(ownerMid);
-              setDetail((prev) => ({
-                ...prev,
-                upMid: ownerMid,
-                upFans: up.fans,
-              }));
-            } catch (e) {
-              console.error('Failed to fetch up stats:', e);
-            }
-          }
-        }
-      } catch (err) {
-        console.error('Failed to fetch video detail:', err);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
+  // 弹幕配置同步到 WebView
+  useEffect(() => {
+    if (!webReady) return;
+    const engineConfig = {
+      show: showDanmaku,
+      opacity: (danmakuConfig.opacity ?? 100) / 100,
+      scale: (danmakuConfig.fontSize ?? 18) / 25,
+      area: (danmakuConfig.area ?? 4) / 4,
+      density: danmakuConfig.density ?? 4,
+      blockScroll: danmakuConfig.blockScroll ?? false,
+      blockTop: danmakuConfig.blockTop ?? false,
+      blockBottom: danmakuConfig.blockBottom ?? false,
+      blockColor: danmakuConfig.blockColor ?? false,
     };
-  }, [video?.bvid]);
-
-  // 检测登录状态
-  useEffect(() => {
-    (async () => {
-      try {
-        const nav = await checkLogin();
-        setIsLogin(!!nav.isLogin);
-      } catch {}
-    })();
-  }, []);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const raw = await AsyncStorage.getItem('danmaku_settings_v1');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          setDanmakuConfig((prev) => ({
-            ...prev,
-            ...parsed,
-          }));
-        }
-      } catch {}
-    })();
-  }, []);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        await AsyncStorage.setItem('danmaku_settings_v1', JSON.stringify(danmakuConfig));
-      } catch {}
-    })();
-  }, [danmakuConfig]);
-
-  // 获取播放地址（含清晰度），首次默认最高清晰度
-  useEffect(() => {
-    if (!video?.bvid || !detail.cid) {
-      console.log('Skip fetch playUrl: bvid=', video?.bvid, 'cid=', detail.cid);
-      return;
+    sendToWeb({ type: 'danmaku_config', payload: engineConfig });
+    if (!showDanmaku) {
+      sendToWeb({ type: 'danmaku', payload: [] });
+    } else if (danmakus.length > 0) {
+      sendToWeb({ type: 'danmaku', payload: danmakus });
     }
+  }, [webReady, showDanmaku, danmakuConfig, danmakus, sendToWeb]);
 
-    (async () => {
-      try {
-        const targetQn = selectedQn ?? 16;
-        const res = await fetchVideoPlayUrlDetail({
-          bvid: video.bvid,
-          cid: detail.cid!,
-          qn: targetQn,
-        });
-        try {
-          const aq: number[] = (res as any)?.accept_quality || [];
-          const cq: number | undefined = (res as any)?.currentQn;
-          console.log('[PROG_FETCH] ok', { accept_quality: aq, currentQn: cq, hasUrl: !!(res as any)?.url });
-        } catch {}
-        const qualitiesFromAccept: Array<{ qn: number; label: string }> = Array.isArray((res as any)?.accept_quality)
-          ? ((res as any).accept_quality as number[]).map((q: number) => ({ qn: q, label: mapQualityOption(q).text }))
-          : [];
-        setQualities((res as any)?.qualities?.length ? (res as any).qualities : qualitiesFromAccept);
-        // 如果尚未选择清晰度，则默认最高（qualities 已按 qn 降序）
-        const qualArr: Array<{ qn: number; label: string }> = ((res as any)?.qualities?.length ? (res as any).qualities : qualitiesFromAccept) || [];
-        if (selectedQn == null && qualArr.length > 0) {
-          const highest = qualArr[0].qn;
-          if (highest !== targetQn) {
-            setSelectedQn(highest);
-            return; // 等下个 effect 用最高清晰度重新获取 URL
-          }
-        }
-        const finalQn = (res as any)?.currentQn || targetQn;
-        setSelectedQn(finalQn);
-        // 仅用于首次启动播放器（bootstrapping）；后续切换均走 DASH 无缝切换
-        if (!playUrl && res.url) {
-          setPlayUrl(res.url);
-        }
-      } catch (err) {
-        console.error('Failed to fetch play URL detail:', err);
-      } finally {
-        setPlayUrlTried(true);
-      }
-    })();
-  }, [video?.bvid, detail.cid, selectedQn, webReady, useDash]);
-
-  // 获取弹幕
-  useEffect(() => {
-    if (!detail.cid) return;
-
-    (async () => {
-      try {
-        const xml = await fetchDanmakuXml(detail.cid!);
-        const parsed = parseDanmakuXml(xml);
-        setDanmakus(parsed);
-      } catch (err) {
-        console.error('Failed to fetch danmaku:', err);
-      }
-    })();
-  }, [detail.cid]);
-
-  // 获取评论（在评论模式下加载一页）
-  useEffect(() => {
-    const aid = commentOid;
-    if (!aid) return;
-    if (sidebarMode !== 'comments') return;
-
-    let cancelled = false;
-
-    (async () => {
-      try {
-        setCommentsLoading(true);
-        setCommentsLoadingMore(false);
-        setCommentsError(null);
-        setCommentsPage(1);
-        const data = await fetchReplies({ oid: aid, type: 1, pn: 1, ps: 20, sort: commentsSort, nohot: 1 });
-        if (cancelled) return;
-        const list: any[] = data?.replies || [];
-        const totalCount: number =
-          (data && (data.page?.count as number | undefined)) ||
-          (data && (data.cursor?.all_count as number | undefined)) ||
-          list.length;
-        const mapped: CommentItem[] = list.map((r: any) => ({
-          id: r.rpid,
-          uname: r.member?.uname || '匿名用户',
-          avatar: r.member?.avatar || r.member?.face || '',
-          message: r.content?.message || '',
-          ctime: r.ctime || 0,
-          like: r.like || 0,
-          rcount: typeof r?.rcount === 'number' ? r.rcount : undefined,
-          previewAvatars: Array.isArray(r?.replies)
-            ? (r.replies as any[])
-                .map((rr: any) => rr?.member?.avatar || rr?.member?.face || '')
-                .filter(Boolean)
-                .slice(0, 3)
-            : [],
-          previewReplies: Array.isArray(r?.replies)
-            ? (r.replies as any[])
-                .map((rr: any) => ({
-                  id: rr?.rpid,
-                  uname: rr?.member?.uname || '匿名用户',
-                  avatar: rr?.member?.avatar || rr?.member?.face || '',
-                  message: rr?.content?.message || '',
-                  ctime: rr?.ctime || 0,
-                  like: rr?.like || 0,
-                  rcount: typeof rr?.rcount === 'number' ? rr.rcount : undefined,
-                  parentId:
-                    typeof rr?.parent === 'number'
-                      ? rr.parent
-                      : typeof rr?.parent_rpid === 'number'
-                      ? rr.parent_rpid
-                      : undefined,
-                  replyToName:
-                    (typeof rr?.reply_control?.reply_to_name === 'string' && rr.reply_control.reply_to_name) ||
-                    (typeof rr?.reply_control?.reply_to_uname === 'string' && rr.reply_control.reply_to_uname) ||
-                    undefined,
-                }))
-                .filter((x: any) => x && typeof x.id === 'number')
-                .slice(0, 3)
-            : [],
-        }));
-        setComments(mapped);
-        // 如果轮播池为空，则用这次成功结果回填（避免卡片因提前拉取失败而一直为空）
-        setTickerComments((prev) => (prev && prev.length > 0 ? prev : mapped));
-        setCommentsTotal(totalCount || mapped.length);
-        setCommentsHasMore(mapped.length < (totalCount || mapped.length));
-      } catch (e: any) {
-        if (!cancelled) {
-          setCommentsError(e?.message || '加载评论失败');
-        }
-      } finally {
-        if (!cancelled) {
-          setCommentsLoading(false);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [sidebarMode, commentOid, commentsSort]);
-
-  const handleLoadMoreComments = useCallback(() => {
-    const aid = commentOid;
-    if (!aid) return;
-    if (sidebarMode !== 'comments') return;
-    if (commentsLoading || commentsLoadingMore) return;
-    if (!commentsHasMore) return;
-    const nextPage = commentsPage + 1;
-    setCommentsLoadingMore(true);
-    (async () => {
-      try {
-        const data = await fetchReplies({ oid: aid, type: 1, pn: nextPage, ps: 20, sort: commentsSort, nohot: 1 });
-        const list: any[] = data?.replies || [];
-        const mapped: CommentItem[] = list.map(mapReplyToCommentItem);
-        let nextLen = 0;
-        setComments((prev) => {
-          const seen = new Set<number>();
-          prev.forEach((x) => seen.add(x.id));
-          const next = [...prev];
-          mapped.forEach((x) => {
-            if (!seen.has(x.id)) {
-              seen.add(x.id);
-              next.push(x);
-            }
-          });
-          nextLen = next.length;
-          return next;
-        });
-        const totalCount: number | undefined = data && (data.page?.count as number | undefined);
-        const nextTotal = typeof totalCount === 'number' ? totalCount : commentsTotal ?? undefined;
-        if (typeof nextTotal === 'number') {
-          setCommentsHasMore(nextLen < nextTotal);
-        } else {
-          // 没有 total 时：本次返回为空则认为到底，否则继续允许加载
-          setCommentsHasMore(list.length > 0);
-        }
-        setCommentsPage(nextPage);
-      } catch (e: any) {
-        setCommentsError(e?.message || '加载更多评论失败');
-      } finally {
-        setCommentsLoadingMore(false);
-      }
-    })();
-  }, [commentOid, sidebarMode, commentsHasMore, commentsLoading, commentsLoadingMore, commentsPage, commentsSort, commentsTotal]);
-
-  const displayComments = useMemo(() => {
-    if (!pinnedComment) return comments;
-    const rest = (comments || []).filter((c) => c?.id !== pinnedComment.id);
-    return [pinnedComment, ...rest];
-  }, [comments, pinnedComment]);
-
-  const handleTickerActiveChange = useCallback((c: any) => {
-    setTickerActive(c ? ({
-      id: c.id,
-      uname: c.uname,
-      avatar: c.avatar,
-      message: c.message,
-      ctime: typeof c.ctime === 'number' ? c.ctime : 0,
-      like: c.like,
-    } as CommentItem) : null);
-  }, []);
-
-  // 获取为你推荐（单视频推荐）
+  // 获取推荐视频
   useEffect(() => {
     const bvid = video?.bvid;
     const aid = video?.aid;
@@ -706,185 +305,72 @@ export const VideoDetailScreen: React.FC = () => {
     })();
   }, [video?.bvid, video?.aid]);
 
-  // 解析弹幕 XML
-  const parseDanmakuXml = (xml: string): DanmakuItem[] => {
-    const items: DanmakuItem[] = [];
-    // 允许 <d> 上有其他属性，只要包含 p="..." 即可；文本部分允许任意内容
-    const regex = /<d[^>]*p="([^"]+)"[^>]*>([\s\S]*?)<\/d>/g;
-    let match;
-
-    while ((match = regex.exec(xml)) !== null) {
-      const p = match[1].split(',');
-      const text = match[2];
-      const time = Number(p[0]) || 0;
-      const mode = Number(p[1]) || 1;
-      const size = Number(p[2]) || 24;
-      const colorNum = Number(p[3]) || 0xffffff;
-      const uidHash = p[6] || '';
-      const color = '#' + colorNum.toString(16).padStart(6, '0');
-
-      items.push({ time, text, mode, size, color, uidHash });
-      if (items.length >= 500) break;
-    }
-
-    return items.sort((a, b) => a.time - b.time);
-  };
-
-  // WebView 消息处理
-  const handleWebMessage = useCallback(
-    (event: any) => {
-      try {
-        let data: any = null;
-        if (event && typeof event?.nativeEvent?.data === 'string') {
-          data = JSON.parse(event.nativeEvent.data);
-        } else if (event && typeof event.type === 'string') {
-          data = event;
-        }
-        if (!data) return;
-
-        if (data.type === 'toggle_fullscreen') {
-          setIsFullscreen((prev) => !prev);
-        } else if (data.type === 'cycle_quality') {
-          if (typeof cycleQualityRef.current === 'function') {
-            cycleQualityRef.current();
-          }
-        } else if (data.type === 'time' && typeof data.currentTime === 'number') {
-          lastTimeRef.current = data.currentTime;
-        } else if (data.type === 'select_quality' && typeof data.qn === 'number') {
-          const qn = data.qn as number;
-          console.log('[QUALITY] select_quality', { qn });
-          setSelectedQn(qn);
-        } else if (data.type === 'debug') {
-          try {
-            console.log('[WV DEBUG]', data.payload || data);
-          } catch {}
-        } else if (data.type === 'quality_actual') {
-          try {
-            console.log('[WV QUALITY_ACTUAL]', data);
-          } catch {}
-        } else if (data.type === 'danmaku_setting_change' && data.payload) {
-          const cfg = data.payload;
-          setDanmakuConfig((prev) => ({
-            ...prev,
-            opacity:
-              typeof cfg.opacity === 'number' ? cfg.opacity : prev.opacity,
-            area:
-              typeof cfg.area === 'number' ? cfg.area : prev.area,
-            density:
-              typeof cfg.density === 'number' ? cfg.density : prev.density,
-            blockScroll:
-              typeof cfg.blockScroll === 'boolean' ? cfg.blockScroll : prev.blockScroll,
-            blockTop:
-              typeof cfg.blockTop === 'boolean' ? cfg.blockTop : prev.blockTop,
-            blockBottom:
-              typeof cfg.blockBottom === 'boolean' ? cfg.blockBottom : prev.blockBottom,
-            blockColor:
-              typeof cfg.blockColor === 'boolean' ? cfg.blockColor : prev.blockColor,
-          }));
-        }
-      } catch {
-        // ignore
-      }
-    },
-    []
-  );
-
-  // 发送消息到 WebView
-  const sendToWeb = useCallback(
-    (message: any) => {
-      if (!webRef.current) return;
-      const payload = JSON.stringify(message).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-      webRef.current.injectJavaScript(`
-        (function(){
-          try {
-            var evt = new MessageEvent('message', { data: '${payload}' });
-            window.dispatchEvent(evt);
-            document.dispatchEvent(evt);
-          } catch (e) {}
-        })();
-      `);
-    },
-    []
-  );
-
+  // 自动播放倒计时
   useEffect(() => {
-    if (!webReady) return;
-    // 音乐播放时仅静音视频，不暂停，避免“只是看歌信息视频突然停了”的反直觉
-    try {
-      sendToWeb({ type: 'set_video_muted', muted: !!musicIsPlaying });
-    } catch {}
-  }, [musicIsPlaying, sendToWeb, webReady]);
+    if (!autoplayVisible) {
+      if (autoplayTimerRef.current) {
+        clearInterval(autoplayTimerRef.current);
+        autoplayTimerRef.current = null;
+      }
+      return;
+    }
+    if (autoplayTimerRef.current) clearInterval(autoplayTimerRef.current);
+    setAutoplayCountdown((prev) => (prev > 0 ? prev : 6));
+    autoplayTimerRef.current = setInterval(() => {
+      setAutoplayCountdown((prev) => {
+        if (prev <= 1) {
+          if (autoplayTimerRef.current) {
+            clearInterval(autoplayTimerRef.current);
+            autoplayTimerRef.current = null;
+          }
+          if (upNext && upNext.length > 0) {
+            handleSelectUpNext(upNext[0]);
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => {
+      if (autoplayTimerRef.current) {
+        clearInterval(autoplayTimerRef.current);
+        autoplayTimerRef.current = null;
+      }
+    };
+  }, [autoplayVisible, upNext]);
 
-  // 播放器就绪
+  // ===== Callbacks =====
+
   const handlePlayerReady = useCallback(() => {
     setWebReady(true);
-    if (danmakus.length > 0) {
-      sendToWeb({ type: 'danmaku', payload: danmakus });
-    }
-    sendToWeb({
-      type: 'danmaku_config',
-      payload: { show: showDanmaku, ...danmakuConfig },
-    });
-    if (qualityLabel) sendToWeb({ type: 'quality_label', payload: qualityLabel });
-    if (qualities && qualities.length > 0) {
-      const opts = qualities.map((q) => mapQualityOption(q.qn));
-      sendToWeb({ type: 'quality_options', payload: opts });
-    }
-  }, [danmakus, showDanmaku, danmakuConfig, sendToWeb]);
-
-  // 将弹幕数据推送到 WebView
-  useEffect(() => {
-    if (!webReady || !webRef.current) return;
-    sendToWeb({ type: 'danmaku', payload: danmakus });
-  }, [webReady, danmakus, sendToWeb]);
-
-  // 弹幕开关同步到 WebView
-  useEffect(() => {
-    if (!webReady || !webRef.current) return;
-    sendToWeb({
-      type: 'danmaku_config',
-      payload: { show: showDanmaku, ...danmakuConfig },
-    });
-    if (!showDanmaku) {
-      sendToWeb({ type: 'danmaku', payload: [] });
-    } else if (danmakus.length > 0) {
-      sendToWeb({ type: 'danmaku', payload: danmakus });
-    }
-  }, [webReady, showDanmaku, danmakuConfig, danmakus, sendToWeb]);
-
-  // 播放器加载完成
-  const handlePlayerLoaded = useCallback(() => {
     Animated.timing(coverOpacity, {
       toValue: 0,
       duration: 260,
       useNativeDriver: true,
     }).start(() => setCoverVisible(false));
-  }, []);
+  }, [coverOpacity, setWebReady]);
 
-  // 选择下一个视频
   const handleSelectUpNext = useCallback(
     (item: VideoCard) => {
-      navigation.push('VideoDetail', { video: item });
+      // 使用 state 切换视频，避免组件卸载导致 SurfaceView 销毁
+      setCurrentVideo(item);
+      resetPlayer();
+      resetDanmaku();
+      setCoverVisible(true);
+      coverOpacity.setValue(1);
     },
-    [navigation]
+    [resetPlayer, resetDanmaku, coverOpacity]
   );
 
   const handleSelectPage = useCallback(
     (page: PageInfo) => {
-      setDetail((prev) => ({
-        ...prev,
-        cid: page.cid,
-        duration: page.duration ?? prev.duration,
-      }));
-      setSelectedQn(null);
-      setQualities([]);
-      setUseDash(false);
-      setPlayUrl('');
-      setPlayUrlTried(false);
-      setDanmakus([]);
-      lastTimeRef.current = 0;
+      updateCid(page.cid, page.duration);
+      resetPlayer();
+      resetDanmaku();
+      setCoverVisible(true);
+      coverOpacity.setValue(1);
     },
-    []
+    [updateCid, resetPlayer, resetDanmaku, coverOpacity]
   );
 
   const handleSelectCollectionItem = useCallback(
@@ -900,166 +386,314 @@ export const VideoDetailScreen: React.FC = () => {
         duration: item.duration || detail.duration || video?.duration || 0,
         tag: detail.tag || video?.tag,
       };
-      navigation.push('VideoDetail', { video: target });
+      // 使用 state 切换视频，避免组件卸载导致 SurfaceView 销毁
+      setCurrentVideo(target);
+      resetPlayer();
+      resetDanmaku();
+      setCoverVisible(true);
+      coverOpacity.setValue(1);
     },
-    [navigation, video, detail]
+    [video, detail, resetPlayer, resetDanmaku, coverOpacity]
   );
 
-  // 循环切换清晰度（放在 handleWebMessage 之前，避免 TS 前置引用告警）
-  const handleCycleQuality = useCallback(() => {
-    if (!qualities || qualities.length === 0) return;
-    const current = selectedQn ?? qualities[0].qn;
-    const idx = qualities.findIndex((q) => q.qn === current);
-    const next = qualities[(idx + 1) % qualities.length];
-    setSelectedQn(next.qn);
-  }, [qualities, selectedQn]);
+  // ===== WebView 消息处理 =====
 
-  // 保持 ref 指向最新的切换函数
-  useEffect(() => {
-    cycleQualityRef.current = handleCycleQuality;
-  }, [handleCycleQuality]);
-
-  // 将清晰度标签推送到 WebView
-  useEffect(() => {
-    if (!webReady || !webRef.current) return;
-    if (qualityLabel) sendToWeb({ type: 'quality_label', payload: qualityLabel });
-  }, [webReady, qualityLabel, sendToWeb]);
-
-  // 同步清晰度选项给播放器
-  useEffect(() => {
-    if (!webReady) return;
-    if (!qualities || qualities.length === 0) return;
-    const opts = qualities.map((q) => mapQualityOption(q.qn));
-    sendToWeb({ type: 'quality_options', payload: opts });
-  }, [webReady, qualities, sendToWeb]);
-
-  // 尝试 DASH（虚拟 MPD）方案：初始化一次，后续切换只发 set_dash_quality
-  useEffect(() => {
-    if (!webReady) return;
-    if (!detail.cid) return;
-    (async () => {
-      try {
-        const qn = selectedQn ?? 16;
-        console.log('[DASH_FETCH] start', { cid: detail.cid, qn });
-        const dash = await fetchVideoPlayDash({ bvid: video?.bvid, aid: video?.aid, cid: detail.cid!, qn });
-        if (dash) {
-          const t = lastTimeRef.current || 0;
-          sendToWeb({ type: 'dash_sources', payload: { dash, time: t, qn } });
-          setUseDash(true);
-          try {
-            const vlen = Array.isArray((dash as any).video) ? (dash as any).video.length : 0;
-            const alen = Array.isArray((dash as any).audio) ? (dash as any).audio.length : 0;
-            console.log('[DASH_FETCH] ok', { videoTracks: vlen, audioTracks: alen });
-          } catch {}
-          try {
-            const ids = Array.isArray((dash as any).video) ? (dash as any).video.map((v: any) => Number(v?.id)).filter((n: any) => Number.isFinite(n)) : [];
-            if (ids && ids.length) {
-              const opts = ids.map((id: number) => mapQualityOption(id));
-              // 同步给 WebView，只展示真实可用清晰度
-              sendToWeb({ type: 'quality_options', payload: opts });
-              // 同步到本地 qualities，便于循环切换和标签显示
-              setQualities(opts.map((o: { qn: number; text: string }) => ({ qn: o.qn, label: o.text })));
-            }
-          } catch {}
-        }
-      } catch {}
-    })();
-  }, [webReady, detail.cid]);
-
-  // DASH 下的无缝清晰度切换：仅通知播放器切 Representation
-  useEffect(() => {
-    if (!webReady) return;
-    if (!selectedQn) return;
-    if (useDash) {
-      // 已经是 DASH，直接切换 Representation
-      console.log('[QUALITY] set_dash_quality', { qn: selectedQn });
-      sendToWeb({ type: 'set_dash_quality', qn: selectedQn });
-    } else {
-      // 还未进入 DASH，按当前 qn 拉取 DASH 并初始化，保证切换能落地
-      (async () => {
-        try {
-          if (!detail.cid) return;
-          const dash = await fetchVideoPlayDash({ bvid: video?.bvid, aid: video?.aid, cid: detail.cid!, qn: selectedQn });
-          if (dash && Array.isArray((dash as any).video) && (dash as any).video.length > 0) {
-            const t = lastTimeRef.current || 0;
-            sendToWeb({ type: 'dash_sources', payload: { dash, time: t, qn: selectedQn } });
-            setUseDash(true);
-            // 同步可用清晰度，仅保留真实轨
-            try {
-              const ids = Array.isArray((dash as any).video) ? (dash as any).video.map((v: any) => Number(v?.id)).filter((n: any) => Number.isFinite(n)) : [];
-              if (ids && ids.length) {
-                const opts = ids.map((id: number) => mapQualityOption(id));
-                sendToWeb({ type: 'quality_options', payload: opts });
-                setQualities(opts.map((o: { qn: number; text: string }) => ({ qn: o.qn, label: o.text })));
-              }
-            } catch {}
-          } else {
-            // DASH 不可用，退回 progressive URL 切换
-            console.log('[QUALITY] dash_unavailable_fallback_progressive', { qn: selectedQn });
-            try {
-              const res = await fetchVideoPlayUrlDetail({ bvid: video?.bvid!, cid: detail.cid!, qn: selectedQn });
-              const url = (res as any)?.url;
-              if (url) {
-                const t = lastTimeRef.current || 0;
-                console.log('[QUALITY] switch_url', { qn: selectedQn, time: t });
-                sendToWeb({ type: 'switch_url', url, time: t });
-              }
-            } catch (e) {
-              console.log('[QUALITY] progressive_fetch_failed', (e as any)?.message || e);
-            }
-          }
-        } catch {}
-      })();
+  const handleWebMessage = useCallback((data: any) => {
+    if (data?.type === 'time' && typeof data.currentTime === 'number') {
+      updateTime(data.currentTime);
+      setPlayError(null);
     }
-  }, [webReady, useDash, selectedQn, sendToWeb]);
+    if (data?.type === 'glow_colors' && Array.isArray(data.colors)) {
+      setGlowColors(data.colors);
+    }
+    if (data?.type === 'ended') {
+      if (upNext && upNext.length > 0) {
+        setAutoplayVisible(true);
+        setAutoplayCountdown(6);
+      }
+    }
+    if (data?.type === 'error') {
+      setPlayError(data?.message || '播放失败');
+    }
+    if (data?.type === 'toggle_danmaku' && typeof data.enabled === 'boolean') {
+      setShowDanmaku(data.enabled);
+    }
+    if (data?.type === 'toggle_subtitle' && typeof data.enabled === 'boolean') {
+      setShowSubtitle(data.enabled);
+    }
+    if (data?.type === 'toggle_fullscreen') {
+      toggleFullscreen();
+    }
+    if (data?.type === 'fullscreen_exit_complete') {
+      handleFullscreenExitComplete();
+    }
+    if (data?.type === 'select_quality' && typeof data.qn === 'number') {
+      handleSelectQuality(data.qn);
+    }
+    if (data?.type === 'quality_actual' && typeof data.qn === 'number') {
+      handleActualQuality(data.qn);
+    }
+    if (data?.type === 'audio_actual') {
+      handleAudioInfo({
+        id: data.id,
+        bitrate: data.bitrate,
+        codec: data.codec,
+      });
+    }
+    if (data?.type === 'wv_log') {
+      console.log('[WV][' + (data.level || 'log') + ']', ...(Array.isArray(data.args) ? data.args : []));
+    }
+  }, [
+    updateTime,
+    setPlayError,
+    upNext,
+    setShowDanmaku,
+    setShowSubtitle,
+    toggleFullscreen,
+    handleFullscreenExitComplete,
+    handleSelectQuality,
+    handleActualQuality,
+    handleAudioInfo,
+  ]);
 
-  function mapQualityOption(qn: number): { qn: number; text: string; tag?: string } {
-    if (qn >= 120) return { qn, text: '4K 超清', tag: 'VIP' };
-    if (qn >= 112) return { qn, text: '1080P+ 60帧', tag: 'HQ' };
-    if (qn >= 80) return { qn, text: '1080P 高清', tag: 'HD' };
-    if (qn >= 64) return { qn, text: '720P' };
-    if (qn >= 32) return { qn, text: '480P' };
-    return { qn, text: '360P' };
-  }
+  const handleWebLoadEnd = useCallback(() => {
+    if (playerRef.current && danmakus.length > 0) {
+      playerRef.current.postMessage(JSON.stringify({
+        type: 'danmaku',
+        payload: danmakus,
+      }));
+    }
+    if (playerRef.current) {
+      playerRef.current.postMessage(JSON.stringify({
+        type: 'danmaku_config',
+        payload: { show: showDanmaku },
+      }));
+    }
+    const qualityOpts = buildQualityOptions();
+    if (playerRef.current && qualityOpts.length > 0) {
+      playerRef.current.postMessage(JSON.stringify({
+        type: 'quality_options',
+        payload: qualityOpts,
+      }));
+    }
+    // 发送播放器尺寸参数
+    if (playerRef.current) {
+      playerRef.current.postMessage(JSON.stringify({
+        type: 'init_player_size',
+        width: `${playerWidth}px`,
+        height: `${playerHeight}px`,
+      }));
+    }
+  }, [danmakus, showDanmaku, buildQualityOptions, playerWidth, playerHeight]);
 
-  // 每次切到新视频时，重置清晰度选择，以便默认到最高画质
+  // 计算视频 URL - 添加日志追踪
+  const codecPref = (settings.videoCodecPreference || 'auto') as CodecPreference;
+  const dashUrls = dashData ? getDashDirectUrls(dashData, selectedQn || undefined, codecPref) : null;
+  const videoUrl = dashUrls?.videoUrl || undefined;
+
+  // 追踪 videoUrl 变化
   useEffect(() => {
-    setSelectedQn(null);
-    setQualities([]);
-    setUseDash(false);
-  }, [video?.bvid, detail.cid]);
+    if (dashUrls) {
+      const codecName = dashUrls.codecid === 7 ? 'AVC/H.264' : dashUrls.codecid === 12 ? 'HEVC/H.265' : dashUrls.codecid === 13 ? 'AV1' : `unknown(${dashUrls.codecid})`;
+      console.log('[VideoDetail] videoUrl changed:', videoUrl ? videoUrl.substring(0, 50) + '...' : 'undefined');
+      console.log('[VideoDetail] codec:', codecName, 'qn:', dashUrls.qn, 'size:', dashUrls.width, 'x', dashUrls.height);
+    }
+    if (dashData && !videoUrl) {
+      console.warn('[VideoDetail] dashData exists but no videoUrl found, dashData:', {
+        videoCount: dashData.video?.length || 0,
+        audioCount: dashData.audio?.length || 0,
+        selectedQn,
+      });
+    }
+  }, [videoUrl, dashUrls, dashData, selectedQn]);
 
-  return (
-    <View style={[styles.root, isNarrow && styles.rootNarrow]}>
-      <View
-        style={[
-          styles.mainStage,
-          isNarrow && styles.mainStageNarrow,
-          isFullscreen && styles.mainStageFullscreen,
-        ]}
-        pointerEvents="box-none"
+  // ===== Render =====
+
+  const content = (
+    <View
+      style={styles.viewport}
+      ref={rootRef}
+      onLayout={handleRootLayout}
+    >
+      <ReAnimated.View
+        style={[styles.playerBox, playerAnimatedStyle]}
+        ref={videoContainerRef}
       >
-        <View style={styles.videoContainer}>
+        {useNativePlayer ? (
+          // 原生播放器 (Media3)
+          <Media3Player
+            key="media3"
+            ref={nativePlayerRef}
+            source={{
+              uri: videoUrl || '',
+              type: 'dash',
+              headers: {
+                Referer: referer,
+                Origin: 'https://www.bilibili.com',
+                Cookie: cookieHeader || '',
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+              },
+            }}
+            // 独立音频源 - 支持 DASH 分离音视频和音频喜好回退
+            audioSource={dashUrls?.audioUrl ? {
+              uri: dashUrls.audioUrl,
+              headers: {
+                Referer: referer,
+                Origin: 'https://www.bilibili.com',
+                Cookie: cookieHeader || '',
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+              },
+              backupUrls: dashUrls?.audioBackupUrls || [],
+            } : undefined}
+            title={(video as VideoCard)?.title || ''}
+            danmakus={danmakus}
+            showDanmaku={showDanmaku}
+            showSubtitle={showSubtitle}
+            subtitleData={subtitleContent}
+            hasSubtitle={hasSubtitle}
+            subtitleScale={settings.subtitleScale ?? 1}
+            subtitlePosition={settings.subtitlePosition}
+            subtitleMaxWidth={settings.subtitleMaxWidth}
+            qualityOptions={buildQualityOptions()}
+            currentQuality={selectedQn || 80}
+            autoPlay={true}
+            uiInverseStyle={uiInverseStyle}
+            showPlayerUI={showPlayerUI}
+            isAnimating={isAnimating}
+            glowEnabled={!settings.reduceMotion}
+            containerWidth={playerWidth}
+            isFullscreen={isFullscreen}
+            onReady={handlePlayerReady}
+            onProgress={(time) => updateTime(time)}
+            onQualityChange={handleSelectQuality}
+            onFullscreenChange={(fs) => toggleFullscreen()}
+            onToggleSidebar={toggleSidebar}
+            onToggleSubtitle={(show) => setShowSubtitle(show)}
+            onCollapseToPip={enterPip}
+            onGlowColors={(data) => {
+              const colors = data?.nativeEvent?.colors || data?.colors;
+              console.log('[VideoDetail] onGlowColors:', colors?.length || 0, 'colors', JSON.stringify(colors));
+              if (colors && Array.isArray(colors)) {
+                setGlowColors(colors);
+              }
+            }}
+            onError={(err) => {
+              console.error('[VideoDetail] Media3Player error:', err);
+              setPlayError('播放错误');
+            }}
+          />
+        ) : (
+          // WebView 播放器
           <FocusPlayer
-            ref={webRef}
+            ref={playerRef}
             playUrl={playUrl}
             danmakus={danmakus}
             showDanmaku={showDanmaku}
+            refererBvid={video?.bvid}
+            showSubtitle={showSubtitle}
+            subtitleData={subtitleContent}
+            subtitleScale={settings.subtitleScale ?? 1}
+            subtitlePosition={settings.subtitlePosition}
+            subtitleMaxWidth={settings.subtitleMaxWidth}
+            onTimeUpdate={updateTime}
             onReady={handlePlayerReady}
             onMessage={handleWebMessage}
-            onLoadEnd={handlePlayerLoaded}
-            refererBvid={video?.bvid}
+            onLoadEnd={handleWebLoadEnd}
+            isFullscreen={isFullscreen}
+            isAnimating={isAnimating}
           />
-          {coverVisible && video?.cover ? (
-            <Animated.Image
-              source={{ uri: video.cover }}
-              style={[styles.coverOverlay, { opacity: coverOpacity }]}
-              resizeMode="cover"
-            />
+        )}
+        <View style={styles.playerBadges} pointerEvents="none">
+          {qualityLabel ? (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>{qualityLabel}</Text>
+            </View>
+          ) : null}
+          {audioDebug ? (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>
+                {audioDebug.id ? `音频${audioDebug.id}` : '音频'}
+                {audioDebug.bitrateKbps ? ` · ${audioDebug.bitrateKbps}kbps` : ''}
+                {audioDebug.codec ? ` · ${audioDebug.codec}` : ''}
+              </Text>
+            </View>
+          ) : null}
+          <View style={styles.badge}>
+            <Text style={styles.badgeText}>{showDanmaku ? '弹幕开' : '弹幕关'}</Text>
+          </View>
+          {useNativePlayer ? (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>Media3 build 2026-01-15</Text>
+            </View>
           ) : null}
         </View>
+        {playError ? (
+          <View style={styles.retryOverlay}>
+            <Text style={styles.retryText}>播放异常，请重试</Text>
+            <Pressable
+              style={styles.retryBtn}
+              onPress={() => setPlayError(null)}>
+              <Text style={styles.retryBtnText}>重试</Text>
+            </Pressable>
+          </View>
+        ) : null}
+        {autoplayVisible && upNext && upNext.length > 0 ? (
+          <View style={styles.autoplayOverlay}>
+            <Text style={styles.autoplayTitle}>即将播放：{upNext[0].title}</Text>
+            <Text style={styles.autoplayCountdown}>{autoplayCountdown}s</Text>
+            <View style={styles.autoplayActions}>
+              <Pressable style={styles.autoplayCancel} onPress={() => setAutoplayVisible(false)}>
+                <Text style={styles.autoplayCancelText}>取消</Text>
+              </Pressable>
+              <Pressable style={styles.autoplayPlay} onPress={() => { setAutoplayVisible(false); handleSelectUpNext(upNext[0]); }}>
+                <Text style={styles.autoplayPlayText}>立即播放</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+        {false && coverVisible && flyAnimDone && video?.cover ? (
+          <Animated.Image
+            source={{ uri: video?.cover }}
+            style={[styles.coverOverlay, { opacity: coverOpacity }]}
+            resizeMode="cover"
+          />
+        ) : null}
+      </ReAnimated.View>
 
-        {!isFullscreen && (
+      {!isPipCompact && (
+      <ReAnimated.View
+        style={[
+          styles.metadataBox,
+          { top: playerHeight, height: height - playerHeight, width: width - sidebarWidth },
+          metadataAnimatedStyle,
+        ]}
+        pointerEvents={isFullscreen ? 'none' : 'auto'}
+      >
+        {/* 溢光层 - 使用 Skia 版本 */}
+        {useNativePlayer && !isFullscreen && (
+        <View
+          style={[
+            styles.glowContainer,
+            { width: width - sidebarWidth },
+          ]}
+        >
+          <AmbientGlow colors={glowColors} reduceMotion={settings.reduceMotion} width={width - sidebarWidth} />
+        </View>
+        )}
+        {/* WebView 播放器的辉光 */}
+        {!useNativePlayer && !isFullscreen && (
+        <View
+          style={[
+            styles.glowContainer,
+            { width: width - sidebarWidth },
+          ]}
+        >
+          <AmbientGlowWebView colors={glowColors} reduceMotion={settings.reduceMotion} />
+        </View>
+        )}
+
+        {/* 内容层 */}
+        <View style={styles.metadataContent}>
           <InfoBlock
             title={merged.title}
             upName={merged.upName}
@@ -1075,9 +709,7 @@ export const VideoDetailScreen: React.FC = () => {
             onShowInfo={() => setSidebarMode('desc')}
             onShowComments={() => setSidebarMode('comments')}
           />
-        )}
 
-        {!isFullscreen && (
           <View style={styles.tickerContainer}>
             <RandomCommentTickerCard
               comments={tickerComments}
@@ -1087,36 +719,49 @@ export const VideoDetailScreen: React.FC = () => {
               bgmMusicId={bgmTag?.musicId}
               bgmJumpUrl={bgmTag?.jumpUrl}
               onPressMusic={() => setSidebarMode('music')}
+              onPressSubtitle={() => setSidebarMode('subtitle')}
+              subtitles={subtitles}
               onPress={() => {
                 setPinnedComment(tickerActive ? { ...tickerActive } : null);
                 setSidebarMode('comments');
               }}
             />
           </View>
-        )}
-      </View>
+        </View>
+      </ReAnimated.View>
+      )}
 
-      {!isFullscreen && (
-        <View style={styles.sidebarColumn}>
-          <Sidebar
-            upNext={upNext}
-            onSelectVideo={handleSelectUpNext}
-            primaryInfo={{
-              title: merged.title,
-              upName: merged.upName,
-              desc: merged.desc,
-              tag: merged.tag,
-              duration: merged.duration,
-              playCount: merged.play,
-              danmakuCount: merged.danmaku,
-            }}
-            mode={sidebarMode}
-            musicAid={musicAid}
-            musicCid={detail.cid}
-            musicTagName={bgmTag?.tagName}
-            musicMusicId={bgmTag?.musicId}
+      {!isPipCompact && (
+      <ReAnimated.View
+        style={[
+          styles.sidebarBox,
+          { width: sidebarWidth },
+          sidebarAnimatedStyle,
+        ]}
+        pointerEvents={isFullscreen ? 'none' : 'auto'}
+      >
+        <Sidebar
+          upNext={upNext}
+          onSelectVideo={handleSelectUpNext}
+          primaryInfo={{
+            title: merged.title,
+            upName: merged.upName,
+            desc: merged.desc,
+            tag: merged.tag,
+            duration: merged.duration,
+            playCount: merged.play,
+            danmakuCount: merged.danmaku,
+            aid: video?.aid,
+          }}
+          mode={sidebarMode}
+          musicAid={detail.aid || video?.aid}
+          musicCid={detail.cid}
+          musicTagName={bgmTag?.tagName}
+          musicMusicId={bgmTag?.musicId}
             musicJumpUrl={bgmTag?.jumpUrl}
             onMusicPlayingChange={setMusicIsPlaying}
+            subtitles={subtitles}
+            onBackFromSubtitle={() => setSidebarMode('upnext')}
             commentOid={commentOid}
             comments={displayComments}
             commentsLoading={commentsLoading}
@@ -1137,39 +782,90 @@ export const VideoDetailScreen: React.FC = () => {
             currentBvid={video?.bvid}
             onSelectCollectionItem={handleSelectCollectionItem}
           />
-        </View>
+      </ReAnimated.View>
+      )}
+
+      {!flyAnimDone && video?.cover && sourceLayout && (
+        <ReAnimated.Image
+          source={{ uri: video?.cover }}
+          style={flyingCoverAnimStyle}
+          resizeMode="cover"
+        />
       )}
     </View>
   );
-};
+
+  if (!isPipActive) {
+    return content;
+  }
+
+  return (
+    <View style={styles.viewport}>
+      <Pressable style={styles.pipBackdrop} onPress={exitPip} />
+      <ReAnimated.View style={[styles.pipClipper, pipContainerStyle]}>
+        <ReAnimated.View style={pipContentStyle}>{content}</ReAnimated.View>
+      </ReAnimated.View>
+    </View>
+  );
+}
 
 const styles = StyleSheet.create({
-  root: {
+  viewport: {
     flex: 1,
-    flexDirection: 'row',
     backgroundColor: colors.background,
-  },
-  rootNarrow: {
-    flexDirection: 'column',
-  },
-  mainStage: {
-    flex: 3,
-    flexDirection: 'column',
-  },
-  mainStageNarrow: {
-    flex: 0,
-  },
-  mainStageFullscreen: {
-    flex: 1,
-  },
-  sidebarColumn: {
-    flex: 1,
-  },
-  videoContainer: {
-    width: '100%',
-    aspectRatio: 16 / 9,
-    backgroundColor: '#000',
     position: 'relative',
+    // 不要 overflow: hidden，否则全屏时会裁剪
+  },
+  playerBox: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    backgroundColor: '#000',
+    zIndex: 10,
+    overflow: 'hidden', // 防止 SurfaceView 在动画时被销毁
+  },
+  nativePlayerBox: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    backgroundColor: '#000',
+    zIndex: 10,
+  },
+  playerBoxFullscreen: {
+    // 全屏时撑满整个屏幕（使用固定定位覆盖整个视口）
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 100,
+  },
+  metadataBox: {
+    position: 'absolute',
+    left: 0,
+    backgroundColor: colors.background,
+    zIndex: 5, // 改为比 playerBox (10) 低，避免覆盖导致 SurfaceView 销毁
+  },
+  glowContainer: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    height: 60,
+    zIndex: 1,
+  },
+  metadataContent: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 2, // 确保内容在遮罩上面
+  },
+  sidebarBox: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    height: '100%',
+    backgroundColor: colors.background,
+    borderLeftWidth: 1,
+    borderLeftColor: '#333',
+    zIndex: 5, // 改为比 playerBox (10) 低，避免覆盖导致 SurfaceView 销毁
   },
   coverOverlay: {
     position: 'absolute',
@@ -1178,8 +874,108 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
   },
+  playerBadges: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    flexDirection: 'row',
+    columnGap: 8,
+  },
+  badge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  badgeText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  retryOverlay: {
+    position: 'absolute',
+    top: '40%',
+    left: '50%',
+    transform: [{ translateX: -100 }],
+    width: 200,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    padding: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  retryText: {
+    color: '#fff',
+    marginBottom: 10,
+    fontSize: 13,
+  },
+  retryBtn: {
+    backgroundColor: colors.accent,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  retryBtnText: {
+    color: '#000',
+    fontWeight: '700',
+  },
+  autoplayOverlay: {
+    position: 'absolute',
+    bottom: 16,
+    right: 16,
+    maxWidth: '60%',
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  autoplayTitle: {
+    color: '#fff',
+    fontSize: 13,
+    marginBottom: 6,
+  },
+  autoplayCountdown: {
+    color: colors.accent,
+    fontWeight: '700',
+    fontSize: 16,
+    marginBottom: 8,
+  },
+  autoplayActions: {
+    flexDirection: 'row',
+    columnGap: 10,
+    justifyContent: 'flex-end',
+  },
+  autoplayCancel: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+  },
+  autoplayCancelText: {
+    color: '#fff',
+  },
+  autoplayPlay: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: colors.accent,
+  },
+  autoplayPlayText: {
+    color: '#000',
+    fontWeight: '700',
+  },
   tickerContainer: {
     paddingHorizontal: 8,
     paddingBottom: 10,
+  },
+  pipBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  pipClipper: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
   },
 });

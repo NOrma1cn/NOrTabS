@@ -1,8 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View, Linking } from 'react-native';
+import { View, Text, StyleSheet, Pressable, ActivityIndicator, ScrollView, Image, Linking } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { colors } from '../../../theme/colors';
-import { fetchBgmDetail, fetchBgmRecommendList, fetchVideoDetail, fetchVideoPlayDashAudioUrl, searchVideos } from '../../../api/bilibili';
+import { extractReplyEmojiMap, getBiliEmojiMap } from '../../../utils/biliEmoji';
+import { AppIcon } from '../../../components/icons/AppIcon';
+import {
+  fetchBgmCriticismCard,
+  fetchBgmCriticismCardExtend,
+  fetchBgmDetail,
+  fetchBgmRecommendList,
+  fetchVideoDetail,
+  fetchVideoPlayDashAudioUrl,
+  searchVideos,
+} from '../../../api/bilibili';
 
 function hash32(str: string): number {
   let h = 2166136261;
@@ -45,6 +55,42 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({ aid, cid, bgmTagName, bg
   >([]);
   const [showCandidates, setShowCandidates] = useState(false);
   const webRef = useRef<WebView>(null);
+  const bgmMusicIdRef = useRef<string>('');
+  const emojiMapRef = useRef<Record<string, string>>({});
+
+  const updateWebComments = useCallback((type: 'set' | 'append', payload: any) => {
+    const safe = JSON.stringify({ type, payload }).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    try {
+      webRef.current?.injectJavaScript(`
+        (function(){
+          try {
+            var p = JSON.parse('${safe}');
+            if (window.__musicPanel && typeof window.__musicPanel.onComments === 'function') {
+              window.__musicPanel.onComments(p);
+            }
+          } catch (e) {}
+        })();
+        true;
+      `);
+    } catch {}
+  }, []);
+
+  const updateWebEmojiMap = useCallback((map: Record<string, string>) => {
+    const safe = JSON.stringify(map || {}).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    try {
+      webRef.current?.injectJavaScript(`
+        (function(){
+          try {
+            var m = JSON.parse('${safe}');
+            if (window.__musicPanel && typeof window.__musicPanel.setEmojiMap === 'function') {
+              window.__musicPanel.setEmojiMap(m);
+            }
+          } catch (e) {}
+        })();
+        true;
+      `);
+    } catch {}
+  }, []);
 
   const updateWebMedia = useCallback((next: { audioUrl?: string; cover?: string; title?: string; artist?: string }) => {
     const au = typeof next.audioUrl === 'string' ? next.audioUrl : '';
@@ -74,8 +120,17 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({ aid, cid, bgmTagName, bg
     setError(null);
     setMatched(null);
     setCandidates([]);
+    bgmMusicIdRef.current = '';
     (async () => {
       try {
+        try {
+          const em = await getBiliEmojiMap();
+          if (!cancelled) {
+            emojiMapRef.current = em || {};
+            updateWebEmojiMap(emojiMapRef.current);
+          }
+        } catch {}
+
         const parseAidCidFromJumpUrl = (u?: string): { aid?: number; cid?: number } => {
           if (!u) return {};
           try {
@@ -143,6 +198,7 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({ aid, cid, bgmTagName, bg
 
         const official = parseAidCidFromJumpUrl(bgmJumpUrl);
         const musicId = (bgmMusicId || parseMusicIdFromJumpUrl(bgmJumpUrl) || '').trim();
+        bgmMusicIdRef.current = musicId;
 
         const normalizeTitle = (s: string) => {
           let x = String(s || '').trim();
@@ -447,10 +503,14 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({ aid, cid, bgmTagName, bg
       --bg-color-3: ${cl3};
     }
     * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent; }
+    html, body { width: 100%; height: 100%; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", sans-serif;
-      height: 100vh; overflow: hidden; background: #050505;
-      display: flex; justify-content: center; align-items: center;
+      width: 100%;
+      height: 100%;
+      min-height: 100%;
+      overflow: hidden;
+      background: #050505;
       color: var(--primary-text);
       position: relative;
       z-index: 0;
@@ -459,8 +519,8 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({ aid, cid, bgmTagName, bg
       position: fixed;
       top: 0;
       left: 0;
-      width: 100vw;
-      height: 100vh;
+      width: 100%;
+      height: 100%;
       z-index: 0;
       overflow: hidden;
       background: #000;
@@ -491,7 +551,27 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({ aid, cid, bgmTagName, bg
     }
     body.is-playing .aw-spinner { filter: blur(80px) saturate(300%) brightness(0.78); }
 
-    .player-container { width: 100%; max-width: 400px; height: 100%; display: flex; flex-direction: column; padding: 20px 32px 40px 32px; position: relative; z-index: 2; }
+    .pager {
+      position: relative;
+      z-index: 2;
+      width: 200%;
+      height: 100%;
+      display: flex;
+      flex-direction: row;
+      transform: translate3d(0px, 0px, 0px);
+      will-change: transform;
+      touch-action: pan-y;
+    }
+
+    .page {
+      width: 50%;
+      height: 100%;
+      min-height: 100vh;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .player-container { width: 100%; max-width: 420px; height: 100%; min-height: 100vh; display: flex; flex-direction: column; padding: 20px 32px 16px 32px; position: relative; margin: 0 auto; }
     .grab-bar { width: 36px; height: 5px; background: rgba(255,255,255,0.2); border-radius: 100px; margin: 10px auto 24px auto; }
 
     .artwork-wrapper { width: 100%; aspect-ratio: 1/1; margin-bottom: 24px; position: relative; cursor: pointer; transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1); }
@@ -504,7 +584,8 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({ aid, cid, bgmTagName, bg
     .song-title { font-size: 22px; font-weight: 700; margin-bottom: 6px; }
     .artist-name { font-size: 14px; color: var(--secondary-text); }
 
-    .progress-area { margin-top: auto; margin-bottom: 16px; }
+    .bottom-stack { margin-top: auto; padding-bottom: 18px; }
+    .progress-area { margin-top: 0; margin-bottom: 14px; }
     .slider-container { width: 100%; height: 20px; display: flex; align-items: center; position: relative; cursor: pointer; }
     .track-bg { width: 100%; height: 4px; background: rgba(255,255,255,0.15); border-radius: 2px; overflow: hidden; }
     .track-fill { height: 100%; background: #fff; width: var(--progress, 0%); }
@@ -513,47 +594,106 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({ aid, cid, bgmTagName, bg
 
     .bottom-utils { display: flex; justify-content: space-between; align-items: center; padding: 0 5px; margin-top: 18px; }
     .icon-btn { background: rgba(255,255,255,0.1); width: 44px; height: 44px; border-radius: 50%; border: none; color: var(--secondary-text); display: flex; align-items: center; justify-content: center; }
-    .btn-back {
-      position: absolute;
-      top: 14px;
-      left: 14px;
-      width: 38px;
-      height: 38px;
-      border-radius: 19px;
-      background: rgba(255,255,255,0.14);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-      border: 1px solid rgba(255,255,255,0.12);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: #fff;
-      z-index: 10;
-    }
-
-    .top-actions {
-      position: absolute;
-      top: 14px;
-      right: 14px;
-      display: flex;
-      gap: 10px;
-      z-index: 10;
-    }
-
-    .btn-top {
-      width: 38px;
-      height: 38px;
-      border-radius: 19px;
-      background: rgba(255,255,255,0.14);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-      border: 1px solid rgba(255,255,255,0.12);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: #fff;
-    }
     .hidden { display: none; }
+
+    .progress-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      padding: 0 2px;
+    }
+
+    .btn-action {
+      width: 46px;
+      height: 46px;
+      border-radius: 23px;
+      background: rgba(255,255,255,0.12);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255,255,255,0.10);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      flex: 0 0 auto;
+    }
+
+    .page-indicator {
+      position: fixed;
+      left: 50%;
+      bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%);
+      z-index: 6;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      pointer-events: none;
+      opacity: 0.9;
+    }
+
+    .pi-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.22);
+      box-shadow: 0 0 0 rgba(255,255,255,0);
+      transition: transform 180ms ease, background 180ms ease, box-shadow 180ms ease;
+    }
+
+    .pi-dot.active {
+      background: rgba(255,255,255,0.78);
+      transform: scale(1.12);
+      box-shadow: 0 0 10px rgba(255,255,255,0.22);
+    }
+
+    .comments-page {
+      width: 100%;
+      height: 100%;
+      padding: 18px 18px 24px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .comments-title {
+      font-size: 14px;
+      font-weight: 900;
+      letter-spacing: 0.2px;
+      padding-top: 6px;
+    }
+
+    .comment-summary {
+      padding: 10px 12px;
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 14px;
+      background: rgba(10,10,10,0.62);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
+    .summary-line1 { display: flex; align-items: baseline; gap: 8px; }
+    .summary-score { font-size: 18px; font-weight: 900; }
+    .summary-meta { font-size: 12px; color: rgba(255,255,255,0.65); }
+    .summary-hot { margin-top: 8px; font-size: 12px; line-height: 16px; color: rgba(255,255,255,0.82); }
+    .summary-ai { margin-top: 8px; font-size: 12px; line-height: 16px; color: rgba(255,255,255,0.72); opacity: 0.95; }
+    .comments-scroll {
+      flex: 1;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 4px 2px 18px 2px;
+    }
+    .comment-item { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+    .comment-avatar { width: 28px; height: 28px; border-radius: 14px; background: rgba(255,255,255,0.10); flex: 0 0 auto; }
+    .comment-main { flex: 1; min-width: 0; }
+    .comment-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .comment-name { font-size: 12px; color: rgba(255,255,255,0.90); max-width: 68%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .comment-like { font-size: 11px; color: rgba(255,255,255,0.55); flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
+    .comment-like svg { width: 12px; height: 12px; opacity: 0.75; display: block; }
+    .emoji-inline { width: 16px; height: 16px; vertical-align: -3px; display: inline-block; }
+    .comment-msg { margin-top: 4px; font-size: 12px; line-height: 16px; color: rgba(255,255,255,0.80); word-break: break-word; white-space: pre-wrap; }
+    .comment-foot { margin-top: 6px; font-size: 10px; color: rgba(255,255,255,0.45); }
+    .comment-loading { padding: 12px 0; text-align: center; font-size: 12px; color: rgba(255,255,255,0.60); }
   </style>
 </head>
 <body id="body">
@@ -562,48 +702,72 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({ aid, cid, bgmTagName, bg
   </div>
   <div class="noise-overlay"></div>
 
-  <div class="player-container">
-    <button class="btn-back" id="btn-back" aria-label="back">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
-    </button>
+  <div id="page-indicator" class="page-indicator">
+    <div class="pi-dot pi-dot-0 active"></div>
+    <div class="pi-dot pi-dot-1"></div>
+  </div>
 
-    <div class="top-actions">
-      <button class="btn-top" id="btn-open" aria-label="open">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M14 3h7v7h-2V6.41l-9.29 9.3-1.42-1.42 9.3-9.29H14V3z"/><path d="M5 5h6V3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-6h-2v6H5V5z"/></svg>
-      </button>
-      <button class="btn-top" id="btn-list" aria-label="playlist">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/></svg>
-      </button>
-    </div>
+  <div id="pager" class="pager">
+    <div class="page page-player">
+      <div class="player-container">
+        <div class="grab-bar"></div>
 
-    <div class="grab-bar"></div>
+        <div id="artwork-wrapper" class="artwork-wrapper paused">
+          <div id="artwork-img" class="artwork-image"></div>
+          <div class="artwork-overlay">
+            <div class="play-btn-circle">
+              <svg class="play-icon" width="30" height="30" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+              <svg class="pause-icon hidden" width="30" height="30" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+            </div>
+          </div>
+        </div>
 
-    <div id="artwork-wrapper" class="artwork-wrapper paused">
-      <div id="artwork-img" class="artwork-image"></div>
-      <div class="artwork-overlay">
-        <div class="play-btn-circle">
-          <svg class="play-icon" width="30" height="30" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-          <svg class="pause-icon hidden" width="30" height="30" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+        <div class="song-info">
+          <div id="title" class="song-title">${esc(t)}</div>
+          <div id="artist" class="artist-name">${esc(a)}</div>
+        </div>
+
+        <div class="bottom-stack">
+          <div class="progress-toolbar">
+            <button class="btn-action" id="btn-open" aria-label="open">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M14 3h7v7h-2V6.41l-9.29 9.3-1.42-1.42 9.3-9.29H14V3z"/><path d="M5 5h6V3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-6h-2v6H5V5z"/></svg>
+            </button>
+            <button class="btn-action" id="btn-list" aria-label="playlist">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/></svg>
+            </button>
+          </div>
+          <div class="progress-area">
+            <div class="slider-container">
+              <input type="range" id="progress" value="0" min="0" max="100" step="0.1">
+              <div class="track-bg"><div class="track-fill" id="track-fill"></div></div>
+            </div>
+            <div class="time-labels">
+              <span id="current-time">0:00</span>
+              <span id="duration">--:--</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>
 
-    <div class="song-info">
-      <div id="title" class="song-title">${esc(t)}</div>
-      <div id="artist" class="artist-name">${esc(a)}</div>
-    </div>
-
-    <div class="progress-area">
-      <div class="slider-container">
-        <input type="range" id="progress" value="0" min="0" max="100" step="0.1">
-        <div class="track-bg"><div class="track-fill" id="track-fill"></div></div>
+    <div class="page page-comments">
+      <div class="comments-page">
+        <div class="comments-title">乐评</div>
+        <div class="comment-summary">
+          <div class="summary-line1">
+            <div id="summary-score" class="summary-score">--</div>
+            <div id="summary-meta" class="summary-meta">暂无评分</div>
+          </div>
+          <div id="summary-hot" class="summary-hot"></div>
+          <div id="summary-ai" class="summary-ai"></div>
+        </div>
+        <div id="comments-scroll" class="comments-scroll">
+          <div id="comments-list"></div>
+          <div id="comments-loading" class="comment-loading hidden">加载中...</div>
+          <div id="comments-end" class="comment-loading hidden">没有更多了</div>
+        </div>
       </div>
-      <div class="time-labels">
-        <span id="current-time">0:00</span>
-        <span id="duration">--:--</span>
-      </div>
     </div>
-
   </div>
 
   <audio id="audio" src=""></audio>
@@ -699,6 +863,34 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({ aid, cid, bgmTagName, bg
             }
           }
         } catch (e) {}
+      },
+      setEmojiMap: function(m) {
+        try {
+          emojiMap = (m && typeof m === 'object') ? m : {};
+        } catch (e) {}
+      },
+      onComments: function(p) {
+        try {
+          if (!p || !p.type) return;
+          if (p.type === 'set') {
+            const st = p.payload || {};
+            const sum = st.summary || {};
+            renderSummary(sum);
+            renderComments(st.items || [], false);
+            commentsNext = (st && typeof st.next === 'number') ? st.next : null;
+            setCommentsLoading(false);
+            setCommentsEnd(!!st.isEnd);
+          }
+          if (p.type === 'append') {
+            const st = p.payload || {};
+            renderComments(st.items || [], true);
+            commentsNext = (st && typeof st.next === 'number') ? st.next : null;
+            setCommentsLoading(false);
+            setCommentsEnd(!!st.isEnd);
+          }
+        } catch (e) {
+          setCommentsLoading(false);
+        }
       }
     };
 
@@ -711,6 +903,257 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({ aid, cid, bgmTagName, bg
         }
       } catch (e) {}
     }
+
+    const pager = document.getElementById('pager');
+    const commentsScroll = document.getElementById('comments-scroll');
+    const commentsListEl = document.getElementById('comments-list');
+    const commentsLoadingEl = document.getElementById('comments-loading');
+    const commentsEndEl = document.getElementById('comments-end');
+    const summaryScoreEl = document.getElementById('summary-score');
+    const summaryMetaEl = document.getElementById('summary-meta');
+    const summaryHotEl = document.getElementById('summary-hot');
+    const summaryAiEl = document.getElementById('summary-ai');
+
+    let commentsLoadedOnce = false;
+    let commentsLoading = false;
+    let commentsNext = null;
+    let commentsIsEnd = false;
+
+    var emojiMap = {};
+
+    function setCommentsLoading(v) {
+      commentsLoading = !!v;
+      if (commentsLoadingEl) commentsLoadingEl.classList.toggle('hidden', !commentsLoading);
+    }
+
+    function setCommentsEnd(v) {
+      commentsIsEnd = !!v;
+      if (commentsEndEl) commentsEndEl.classList.toggle('hidden', !commentsIsEnd);
+    }
+
+    function fmtTime(ts) {
+      const t = typeof ts === 'number' ? ts : 0;
+      if (!t) return '';
+      try {
+        const d = new Date(t * 1000);
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        return y + '-' + m + '-' + dd;
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function renderSummary(sum) {
+      try {
+        const avg = sum && typeof sum.average_mark === 'number' ? sum.average_mark : null;
+        const cnt = sum && typeof sum.total_mark_people === 'number' ? sum.total_mark_people : null;
+        const hottest = sum && typeof sum.hottest_reply === 'string' ? sum.hottest_reply : '';
+        const ai = sum && typeof sum.ai_criticism === 'string' ? sum.ai_criticism : '';
+        if (summaryScoreEl) summaryScoreEl.innerText = avg !== null ? avg.toFixed(1) : '--';
+        if (summaryMetaEl) summaryMetaEl.innerText = avg !== null && cnt !== null ? (cnt + ' 人评分') : '暂无评分';
+        if (summaryHotEl) summaryHotEl.innerHTML = hottest ? ('热评：' + replaceEmojiHtml(escapeHtml(hottest))) : '';
+        if (summaryAiEl) summaryAiEl.innerHTML = ai ? ('AI短评：' + replaceEmojiHtml(escapeHtml(ai))) : '';
+      } catch (e) {}
+    }
+
+    function renderComments(items, append) {
+      try {
+        const list = Array.isArray(items) ? items : [];
+        if (!commentsListEl) return;
+        if (!append) commentsListEl.innerHTML = '';
+        list.forEach(function(x){
+          const row = document.createElement('div');
+          row.className = 'comment-item';
+
+          const av = document.createElement('img');
+          av.className = 'comment-avatar';
+          av.src = (x && x.avatar) ? String(x.avatar) : '';
+          av.alt = '';
+
+          const main = document.createElement('div');
+          main.className = 'comment-main';
+
+          const head = document.createElement('div');
+          head.className = 'comment-head';
+
+          const name = document.createElement('div');
+          name.className = 'comment-name';
+          name.innerText = (x && x.uname) ? String(x.uname) : '匿名用户';
+
+          const like = document.createElement('div');
+          like.className = 'comment-like';
+          if (x && typeof x.like === 'number') {
+            const icon = document.createElement('span');
+            icon.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 11V8.5c0-.6.2-1.2.6-1.7L12.5 3.5c.4-.4 1-.6 1.6-.4.6.2 1 .8 1 1.4V8h4c.9 0 1.7.7 1.7 1.6 0 .2 0 .4-.1.6l-1.8 7.2c-.2.8-.9 1.4-1.8 1.4H9.8c-.4 0-.8-.2-1.1-.4l-2.6-2.2c-.4-.3-.6-.8-.6-1.3V11h3.5Zm-5.5 0H6v7H3.5c-.6 0-1-.4-1-1v-5c0-.6.4-1 1-1Z"/></svg>';
+            const num = document.createElement('span');
+            num.innerText = String(x.like);
+            like.appendChild(icon);
+            like.appendChild(num);
+          }
+
+          head.appendChild(name);
+          head.appendChild(like);
+
+          const msg = document.createElement('div');
+          msg.className = 'comment-msg';
+          msg.innerHTML = (x && x.message) ? replaceEmojiHtml(escapeHtml(String(x.message)), x && x.emoteMap) : '';
+
+          const foot = document.createElement('div');
+          foot.className = 'comment-foot';
+          foot.innerText = fmtTime(x && x.ctime);
+
+          main.appendChild(head);
+          main.appendChild(msg);
+          main.appendChild(foot);
+
+          row.appendChild(av);
+          row.appendChild(main);
+
+          commentsListEl.appendChild(row);
+        });
+      } catch (e) {}
+    }
+
+    function requestInitComments() {
+      if (commentsLoadedOnce) return;
+      commentsLoadedOnce = true;
+      setCommentsLoading(true);
+      setCommentsEnd(false);
+      post('music_comments_init', {});
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function replaceEmojiHtml(escapedText, localMap) {
+      try {
+        return String(escapedText || '').replace(/\[[^\[\]]+?\]/g, function(token){
+          var u = '';
+          if (localMap && typeof localMap === 'object' && localMap[token]) u = localMap[token];
+          if (!u && emojiMap && emojiMap[token]) u = emojiMap[token];
+          if (!u) return token;
+          return '<img class="emoji-inline" src="' + u + '" alt="' + token + '" />';
+        });
+      } catch (e) {
+        return String(escapedText || '');
+      }
+    }
+
+    function requestMoreComments() {
+      if (commentsLoading) return;
+      if (commentsIsEnd) return;
+      if (commentsNext === null || commentsNext === undefined) return;
+      setCommentsLoading(true);
+      post('music_comments_load_more', { next: commentsNext });
+    }
+
+    let pageIndex = 0;
+    let pagerX = 0;
+
+    function vw() { return window.innerWidth || 360; }
+
+    function applyPagerX(x, animate) {
+      if (!pager) return;
+      pagerX = x;
+      pager.style.transition = animate ? 'transform 260ms ease' : 'none';
+      pager.style.transform = 'translate3d(' + x + 'px, 0px, 0px)';
+    }
+
+    function updateIndicator(i) {
+      try {
+        const d0 = document.querySelector('.pi-dot-0');
+        const d1 = document.querySelector('.pi-dot-1');
+        if (d0) d0.classList.toggle('active', i === 0);
+        if (d1) d1.classList.toggle('active', i === 1);
+      } catch (e) {}
+    }
+
+    function setPage(i, animate) {
+      pageIndex = i === 1 ? 1 : 0;
+      applyPagerX(-pageIndex * vw(), animate);
+      updateIndicator(pageIndex);
+      if (pageIndex === 1) {
+        requestInitComments();
+      }
+    }
+
+    setTimeout(function(){
+      applyPagerX(-pageIndex * vw(), false);
+      updateIndicator(pageIndex);
+    }, 0);
+
+    window.addEventListener('resize', function(){
+      applyPagerX(-pageIndex * vw(), false);
+    });
+
+    (function bindSwipe(){
+      if (!pager) return;
+      let startX = 0;
+      let startY = 0;
+      let startOffset = 0;
+      let tracking = false;
+      let lock = null;
+
+      function clamp(x){
+        const min = -vw();
+        const max = 0;
+        if (x < min) return min - (Math.abs(x - min) * 0.22);
+        if (x > max) return max + (Math.abs(x - max) * 0.22);
+        return x;
+      }
+
+      pager.addEventListener('touchstart', function(e){
+        try {
+          const t = e.touches && e.touches[0];
+          if (!t) return;
+          tracking = true;
+          lock = null;
+          startX = t.clientX;
+          startY = t.clientY;
+          startOffset = -pageIndex * vw();
+          applyPagerX(startOffset, false);
+        } catch (err) {}
+      }, { passive: true });
+
+      pager.addEventListener('touchmove', function(e){
+        if (!tracking) return;
+        const t = e.touches && e.touches[0];
+        if (!t) return;
+        const dx = t.clientX - startX;
+        const dy = t.clientY - startY;
+        if (!lock) {
+          if (Math.abs(dx) > Math.abs(dy) + 6) lock = 'h';
+          else if (Math.abs(dy) > Math.abs(dx) + 6) lock = 'v';
+        }
+        if (lock !== 'h') return;
+        try { e.preventDefault(); } catch (err) {}
+        const nextX = clamp(startOffset + dx);
+        applyPagerX(nextX, false);
+      }, { passive: false });
+
+      pager.addEventListener('touchend', function(){
+        if (!tracking) return;
+        tracking = false;
+        const x = pagerX;
+        const w = vw();
+        const threshold = w * 0.33;
+        if (pageIndex === 0) {
+          if (x < -threshold) setPage(1, true);
+          else setPage(0, true);
+        } else {
+          if (x > -(w - threshold)) setPage(0, true);
+          else setPage(1, true);
+        }
+      }, { passive: true });
+    })();
 
     function formatTime(seconds) {
       if (!isFinite(seconds)) return '0:00';
@@ -822,11 +1265,18 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({ aid, cid, bgmTagName, bg
       }
     });
 
-    document.getElementById('btn-back').addEventListener('click', () => {
-      if (window.ReactNativeWebView) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'back' }));
-      }
-    });
+    if (commentsScroll) {
+      commentsScroll.addEventListener('scroll', function(){
+        try {
+          const el = commentsScroll;
+          const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+          if (dist < 220) {
+            requestMoreComments();
+          }
+        } catch (e) {}
+      });
+    }
+
   </script>
 </body>
 </html>`;
@@ -872,7 +1322,7 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({ aid, cid, bgmTagName, bg
             <View style={styles.overlayHeader}>
               <Text style={styles.overlayTitle}>换流</Text>
               <Pressable style={styles.overlayCloseBtn} onPress={() => setShowCandidates(false)} android_ripple={{ color: 'rgba(255,255,255,0.06)' }}>
-                <Text style={styles.overlayCloseText}>×</Text>
+                <AppIcon name="close" set="bili" size={18} color={colors.textPrimary} />
               </Pressable>
             </View>
             <ScrollView contentContainerStyle={styles.overlayList}>
@@ -962,6 +1412,78 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({ aid, cid, bgmTagName, bg
             }
             if (msg.type === 'toggle_candidates') {
               setShowCandidates((v) => !v);
+            }
+
+            if (msg.type === 'music_comments_init') {
+              const mid = String(bgmMusicIdRef.current || '').trim();
+              if (!mid) {
+                updateWebComments('set', { summary: null, items: [], next: null, isEnd: true });
+                return;
+              }
+              // eslint-disable-next-line @typescript-eslint/no-floating-promises
+              (async () => {
+                try {
+                  const [sum, ext] = await Promise.all([
+                    fetchBgmCriticismCard(mid),
+                    fetchBgmCriticismCardExtend({ musicId: mid, mode: 3 }),
+                  ]);
+                  const cursor = ext?.reply_list?.cursor;
+                  const replies = Array.isArray(ext?.reply_list?.replies) ? ext.reply_list.replies : [];
+                  const items = replies.map((r: any) => ({
+                    id: r?.rpid,
+                    uname: r?.member?.uname || '匿名用户',
+                    avatar: r?.member?.avatar || r?.member?.face || '',
+                    message: r?.content?.message || '',
+                    emoteMap: extractReplyEmojiMap(r),
+                    like: typeof r?.like === 'number' ? r.like : 0,
+                    ctime: typeof r?.ctime === 'number' ? r.ctime : 0,
+                  }));
+                  const next = cursor && cursor.is_end ? null : typeof cursor?.next === 'number' ? cursor.next : null;
+                  updateWebComments('set', {
+                    summary: sum || ext || null,
+                    items,
+                    next,
+                    isEnd: !!(cursor && cursor.is_end),
+                  });
+                } catch {
+                  updateWebComments('set', { summary: null, items: [], next: null, isEnd: true });
+                }
+              })();
+            }
+
+            if (msg.type === 'music_comments_load_more') {
+              const mid = String(bgmMusicIdRef.current || '').trim();
+              const nextParam = msg?.payload?.next;
+              const nextNum = typeof nextParam === 'number' ? nextParam : 0;
+              if (!mid || !nextNum) {
+                updateWebComments('append', { items: [], next: null, isEnd: true });
+                return;
+              }
+              // eslint-disable-next-line @typescript-eslint/no-floating-promises
+              (async () => {
+                try {
+                  const ext = await fetchBgmCriticismCardExtend({ musicId: mid, mode: 3, next: nextNum });
+                  const cursor = ext?.reply_list?.cursor;
+                  const replies = Array.isArray(ext?.reply_list?.replies) ? ext.reply_list.replies : [];
+                  const items = replies.map((r: any) => ({
+                    id: r?.rpid,
+                    uname: r?.member?.uname || '匿名用户',
+                    avatar: r?.member?.avatar || r?.member?.face || '',
+                    message: r?.content?.message || '',
+                    emoteMap: extractReplyEmojiMap(r),
+                    like: typeof r?.like === 'number' ? r.like : 0,
+                    ctime: typeof r?.ctime === 'number' ? r.ctime : 0,
+                  }));
+                  const next = cursor && cursor.is_end ? null : typeof cursor?.next === 'number' ? cursor.next : null;
+                  updateWebComments('append', {
+                    items,
+                    next,
+                    isEnd: !!(cursor && cursor.is_end),
+                  });
+                } catch {
+                  updateWebComments('append', { items: [], next: null, isEnd: true });
+                }
+              })();
             }
           } catch {}
         }}

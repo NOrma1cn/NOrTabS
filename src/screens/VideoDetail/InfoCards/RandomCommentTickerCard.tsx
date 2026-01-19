@@ -1,13 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Image, StyleSheet, Text, View, Animated, Easing, PanResponder, Linking } from 'react-native';
+import { EmojiText } from '../../../components/EmojiText';
 
 type TickerComment = {
   id: number;
   uname: string;
   avatar?: string;
   message: string;
+  emojiMap?: Record<string, string>;
   like: number;
   ctime?: number;
+};
+
+export type SubtitleInfo = {
+  id: number;
+  lan: string;
+  lan_doc: string;
+  subtitle_url: string;
 };
 
 const CARD_HEIGHT = 54;
@@ -17,10 +26,12 @@ interface RandomCommentTickerCardProps {
   intervalMs?: number;
   onPress: () => void;
   onPressMusic?: () => void;
+  onPressSubtitle?: () => void;
   onActiveChange?: (comment: TickerComment | null) => void;
   bgmTagName?: string;
   bgmMusicId?: string;
   bgmJumpUrl?: string;
+  subtitles?: SubtitleInfo[];
 }
 
 export const RandomCommentTickerCard: React.FC<RandomCommentTickerCardProps> = ({
@@ -28,10 +39,12 @@ export const RandomCommentTickerCard: React.FC<RandomCommentTickerCardProps> = (
   intervalMs = 6000,
   onPress,
   onPressMusic,
+  onPressSubtitle,
   onActiveChange,
   bgmTagName,
   bgmMusicId,
   bgmJumpUrl,
+  subtitles,
 }) => {
   const [index, setIndex] = useState(0);
   const [tick, setTick] = useState(0);
@@ -39,31 +52,27 @@ export const RandomCommentTickerCard: React.FC<RandomCommentTickerCardProps> = (
   const textTranslateY = useRef(new Animated.Value(0)).current;
   const slideY = useRef(new Animated.Value(0)).current;
   const onActiveChangeRef = useRef<RandomCommentTickerCardProps['onActiveChange']>(onActiveChange);
-  const [page, setPage] = useState<0 | 1>(0);
+  const [page, setPage] = useState(0);
   const draggingRef = useRef(false);
   const grantTsRef = useRef(0);
 
   const hasMusic = !!bgmTagName;
-  const pageCount = hasMusic ? 2 : 1;
+  const hasSubtitle = Array.isArray(subtitles) && subtitles.length > 0;
 
-  const commentLayerOpacity = useMemo(
-    () =>
-      slideY.interpolate({
-        inputRange: [-CARD_HEIGHT, 0],
-        outputRange: [0, 1],
-        extrapolate: 'clamp',
-      }),
-    [slideY]
-  );
-  const musicLayerOpacity = useMemo(
-    () =>
-      slideY.interpolate({
-        inputRange: [-CARD_HEIGHT, 0],
-        outputRange: [1, 0],
-        extrapolate: 'clamp',
-      }),
-    [slideY]
-  );
+  // 计算页面：0=评论, 1=音乐(如果有), 2=字幕(如果有)
+  // 实际页面索引映射
+  const pages: Array<'comment' | 'music' | 'subtitle'> = useMemo(() => {
+    const p: Array<'comment' | 'music' | 'subtitle'> = ['comment'];
+    if (hasMusic) p.push('music');
+    if (hasSubtitle) p.push('subtitle');
+    return p;
+  }, [hasMusic, hasSubtitle]);
+
+  const pageCount = pages.length;
+  const currentPageType = pages[page] || 'comment';
+
+  // 根据当前页计算 slideY 目标值
+  const getSlideYForPage = (p: number) => -p * CARD_HEIGHT;
 
   const safeComments = useMemo(() => (Array.isArray(comments) ? comments.filter(Boolean) : []), [comments]);
 
@@ -130,12 +139,13 @@ export const RandomCommentTickerCard: React.FC<RandomCommentTickerCardProps> = (
     ]).start();
   }, [index, opacity, textTranslateY]);
 
+  // 确保 page 在有效范围内
   useEffect(() => {
-    if (!hasMusic && page !== 0) setPage(0);
-  }, [hasMusic, page]);
+    if (page >= pageCount) setPage(Math.max(0, pageCount - 1));
+  }, [pageCount, page]);
 
   useEffect(() => {
-    const toValue = page === 1 ? -CARD_HEIGHT : 0;
+    const toValue = getSlideYForPage(page);
     Animated.timing(slideY, {
       toValue,
       duration: 220,
@@ -149,16 +159,16 @@ export const RandomCommentTickerCard: React.FC<RandomCommentTickerCardProps> = (
       onStartShouldSetPanResponder: () => true,
       onStartShouldSetPanResponderCapture: () => true,
       onMoveShouldSetPanResponderCapture: (_, g) => {
-        if (!hasMusic) return false;
+        if (pageCount <= 1) return false;
         const dy = Math.abs(g.dy);
         const dx = Math.abs(g.dx);
-        return dy > 2 && dy > dx;
+        return dy > 10 && dy > dx + 4;
       },
       onMoveShouldSetPanResponder: (_, g) => {
-        if (!hasMusic) return false;
+        if (pageCount <= 1) return false;
         const dy = Math.abs(g.dy);
         const dx = Math.abs(g.dx);
-        return dy > 4 && dy > dx;
+        return dy > 14 && dy > dx + 6;
       },
       onShouldBlockNativeResponder: () => true,
       onPanResponderTerminationRequest: () => false,
@@ -168,27 +178,38 @@ export const RandomCommentTickerCard: React.FC<RandomCommentTickerCardProps> = (
         slideY.stopAnimation();
       },
       onPanResponderMove: (_, g) => {
-        if (!hasMusic) return;
-        if (Math.abs(g.dy) > 2) draggingRef.current = true;
-        const base = page === 1 ? -CARD_HEIGHT : 0;
-        const next = Math.max(-CARD_HEIGHT, Math.min(0, base + g.dy));
+        if (pageCount <= 1) return;
+        if (Math.abs(g.dy) > 10) draggingRef.current = true;
+        const base = getSlideYForPage(page);
+        const minY = getSlideYForPage(pageCount - 1);
+        const next = Math.max(minY, Math.min(0, base + g.dy));
         slideY.setValue(next);
       },
       onPanResponderRelease: (_, g) => {
-        const isTap = !draggingRef.current && Math.abs(g.dx) < 3 && Math.abs(g.dy) < 3;
+        const isTap = !draggingRef.current && Math.abs(g.dx) < 8 && Math.abs(g.dy) < 8;
         if (isTap) {
           handlePress();
           return;
         }
 
-        if (!hasMusic) return;
-        const shouldGoMusic = g.dy < -12 || (page === 0 && g.vy < -0.35);
-        const shouldGoComment = g.dy > 12 || (page === 1 && g.vy > 0.35);
-        if (shouldGoMusic) setPage(1);
-        else if (shouldGoComment) setPage(0);
-        else {
+        if (pageCount <= 1) return;
+
+        // 判断滑动方向
+        const shouldGoNext = g.dy < -12 || g.vy < -0.35;
+        const shouldGoPrev = g.dy > 12 || g.vy > 0.35;
+
+        let newPage = page;
+        if (shouldGoNext && page < pageCount - 1) {
+          newPage = page + 1;
+        } else if (shouldGoPrev && page > 0) {
+          newPage = page - 1;
+        }
+
+        setPage(newPage);
+
+        if (newPage === page) {
           // 回弹到当前页
-          const toValue = page === 1 ? -CARD_HEIGHT : 0;
+          const toValue = getSlideYForPage(page);
           Animated.timing(slideY, {
             toValue,
             duration: 180,
@@ -207,45 +228,94 @@ export const RandomCommentTickerCard: React.FC<RandomCommentTickerCardProps> = (
         }, 120);
       },
     });
-  }, [hasMusic, page, slideY]);
+  }, [pageCount, page, slideY]);
 
   const handlePress = () => {
-    if (page === 1 && typeof onPressMusic === 'function') {
+    const pageType = pages[page];
+    if (pageType === 'music' && typeof onPressMusic === 'function') {
       onPressMusic();
+      return;
+    }
+    if (pageType === 'subtitle' && typeof onPressSubtitle === 'function') {
+      onPressSubtitle();
       return;
     }
     onPress();
   };
 
+  // 字幕信息
+  const subtitleLanguages = useMemo(() => {
+    if (!subtitles || subtitles.length === 0) return '';
+    return subtitles.map(s => s.lan_doc).join('、');
+  }, [subtitles]);
+
+  // 计算各层透明度
+  const getLayerOpacity = (targetPage: number) => {
+    return slideY.interpolate({
+      inputRange: [getSlideYForPage(targetPage + 0.5), getSlideYForPage(targetPage), getSlideYForPage(targetPage - 0.5)],
+      outputRange: [0, 1, 0],
+      extrapolate: 'clamp',
+    });
+  };
+
+  const commentIndex = pages.indexOf('comment');
+  const musicIndex = pages.indexOf('music');
+  const subtitleIndex = pages.indexOf('subtitle');
+
   return (
     <View style={styles.card} {...panResponder.panHandlers}>
-      <Animated.View pointerEvents="none" style={[styles.bgLayer, styles.bgLayerComment, { opacity: commentLayerOpacity }]} />
-      <Animated.View pointerEvents="none" style={[styles.bgLayer, styles.bgLayerMusic, { opacity: musicLayerOpacity }]} />
+      {/* 背景层 */}
+      {commentIndex >= 0 && (
+        <Animated.View pointerEvents="none" style={[styles.bgLayer, styles.bgLayerComment, { opacity: getLayerOpacity(commentIndex) }]} />
+      )}
+      {musicIndex >= 0 && (
+        <Animated.View pointerEvents="none" style={[styles.bgLayer, styles.bgLayerMusic, { opacity: getLayerOpacity(musicIndex) }]} />
+      )}
+      {subtitleIndex >= 0 && (
+        <Animated.View pointerEvents="none" style={[styles.bgLayer, styles.bgLayerSubtitle, { opacity: getLayerOpacity(subtitleIndex) }]} />
+      )}
+
       <View style={styles.row}>
         <View style={styles.avatarWrap}>
-          <Animated.View style={[styles.avatarLayer, { opacity: commentLayerOpacity }]}>
-            {active?.avatar ? (
-              <Image
-                source={{ uri: active.avatar }}
-                style={styles.avatar}
-                resizeMode="cover"
-              />
-            ) : (
-              <View style={styles.avatarPlaceholder}>
-                <Text style={styles.avatarPlaceholderText}>评</Text>
-              </View>
-            )}
-          </Animated.View>
+          {/* 评论头像 */}
+          {commentIndex >= 0 && (
+            <Animated.View style={[styles.avatarLayer, { opacity: getLayerOpacity(commentIndex) }]}>
+              {active?.avatar ? (
+                <Image
+                  source={{ uri: active.avatar }}
+                  style={styles.avatar}
+                  resizeMode="cover"
+                />
+              ) : (
+                <View style={styles.avatarPlaceholder}>
+                  <Text style={styles.avatarPlaceholderText}>评</Text>
+                </View>
+              )}
+            </Animated.View>
+          )}
 
-          <Animated.View style={[styles.avatarLayer, { opacity: musicLayerOpacity }]}>
-            <View style={[styles.avatarPlaceholder, styles.musicAvatarPlaceholder]}>
-              <Text style={styles.musicAvatarText}>音</Text>
-            </View>
-          </Animated.View>
+          {/* 音乐头像 */}
+          {musicIndex >= 0 && (
+            <Animated.View style={[styles.avatarLayer, { opacity: getLayerOpacity(musicIndex) }]}>
+              <View style={[styles.avatarPlaceholder, styles.musicAvatarPlaceholder]}>
+                <Text style={styles.musicAvatarText}>音</Text>
+              </View>
+            </Animated.View>
+          )}
+
+          {/* 字幕头像 */}
+          {subtitleIndex >= 0 && (
+            <Animated.View style={[styles.avatarLayer, { opacity: getLayerOpacity(subtitleIndex) }]}>
+              <View style={[styles.avatarPlaceholder, styles.subtitleAvatarPlaceholder]}>
+                <Text style={styles.subtitleAvatarText}>字</Text>
+              </View>
+            </Animated.View>
+          )}
         </View>
 
         <View style={styles.contentArea}>
           <Animated.View style={[styles.pages, { transform: [{ translateY: slideY }] }]}>
+            {/* 评论页 */}
             <View style={styles.page}>
               <Animated.View style={[styles.textGroup, { opacity, transform: [{ translateY: textTranslateY }] }]}>
                 <View style={styles.metaLine}>
@@ -253,31 +323,54 @@ export const RandomCommentTickerCard: React.FC<RandomCommentTickerCardProps> = (
                   <Text style={styles.metaText}>热评</Text>
                   <Text style={styles.metaTextSub}>{active ? `· ${formatCount(active.like)} 赞` : '· 暂无评论'}</Text>
                 </View>
-                <Text style={styles.mainLine} numberOfLines={1}>
-                  {active ? `“${active.message}”` : '暂时还没有评论'}
-                </Text>
+                <EmojiText
+                  text={active ? `"${active.message}"` : '暂时还没有评论'}
+                  textStyle={styles.mainLine}
+                  numberOfLines={1}
+                  emojiMap={active?.emojiMap}
+                />
               </Animated.View>
             </View>
 
-            <View style={styles.page}>
-              <View style={styles.textGroup}>
-                <View style={styles.metaLine}>
-                  <View style={[styles.typeDot, { backgroundColor: '#4e9cff' }]} />
-                  <Text style={styles.metaText}>听歌识曲</Text>
-                  {!!bgmMusicId && <Text style={styles.metaTextSub} numberOfLines={1}>{`· ${bgmMusicId}`}</Text>}
+            {/* 音乐页 */}
+            {hasMusic && (
+              <View style={styles.page}>
+                <View style={styles.textGroup}>
+                  <View style={styles.metaLine}>
+                    <View style={[styles.typeDot, { backgroundColor: '#4e9cff' }]} />
+                    <Text style={styles.metaText}>听歌识曲</Text>
+                    {!!bgmMusicId && <Text style={styles.metaTextSub} numberOfLines={1}>{`· ${bgmMusicId}`}</Text>}
+                  </View>
+                  <Text style={styles.mainLine} numberOfLines={1}>
+                    {bgmTagName || '未识别到背景音乐'}
+                  </Text>
                 </View>
-                <Text style={styles.mainLine} numberOfLines={1}>
-                  {bgmTagName || '未识别到背景音乐'}
-                </Text>
               </View>
-            </View>
+            )}
+
+            {/* 字幕页 */}
+            {hasSubtitle && (
+              <View style={styles.page}>
+                <View style={styles.textGroup}>
+                  <View style={styles.metaLine}>
+                    <View style={[styles.typeDot, { backgroundColor: '#10b981' }]} />
+                    <Text style={styles.metaText}>CC 字幕</Text>
+                    <Text style={styles.metaTextSub} numberOfLines={1}>{`· ${subtitles!.length} 种语言`}</Text>
+                  </View>
+                  <Text style={styles.mainLine} numberOfLines={1}>
+                    {subtitleLanguages}
+                  </Text>
+                </View>
+              </View>
+            )}
           </Animated.View>
         </View>
 
         {pageCount > 1 ? (
           <View style={styles.levelDots}>
-            <View style={[styles.levelDot, page === 0 && styles.levelDotActive]} />
-            <View style={[styles.levelDot, page === 1 && styles.levelDotActive]} />
+            {pages.map((_, i) => (
+              <View key={i} style={[styles.levelDot, page === i && styles.levelDotActive]} />
+            ))}
           </View>
         ) : (
           <View style={styles.levelDotsSpacer} />
@@ -319,6 +412,9 @@ const styles = StyleSheet.create({
   bgLayerMusic: {
     backgroundColor: '#08121f',
   },
+  bgLayerSubtitle: {
+    backgroundColor: '#051210',
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -357,6 +453,14 @@ const styles = StyleSheet.create({
   musicAvatarText: {
     fontSize: 12,
     color: '#4e9cff',
+    fontWeight: '700',
+  },
+  subtitleAvatarPlaceholder: {
+    backgroundColor: 'rgba(16, 185, 129, 0.18)',
+  },
+  subtitleAvatarText: {
+    fontSize: 12,
+    color: '#10b981',
     fontWeight: '700',
   },
   textGroup: {
