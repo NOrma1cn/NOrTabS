@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import { fetchEmojiMap } from '../api/bilibili';
 import { storage, Keys } from '../config/storage';
 
@@ -126,23 +126,48 @@ export function parseBiliEmojiText(text: string, map: BiliEmojiMap): EmojiSegmen
   return out;
 }
 
-export function useBiliEmojiMap() {
-  const [map, setMap] = useState<BiliEmojiMap>({});
-  const [ready, setReady] = useState(false);
+type EmojiSnapshot = { map: BiliEmojiMap; ready: boolean };
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
+let emojiStarted = false;
+let emojiSnapshot: EmojiSnapshot = { map: {}, ready: false };
+const emojiListeners = new Set<() => void>();
+
+function emitEmojiChange() {
+  emojiListeners.forEach((l) => l());
+}
+
+function startEmojiStore() {
+  if (emojiStarted) return;
+  emojiStarted = true;
+
+  (async () => {
+    try {
       const res = await getBiliEmojiMap();
-      if (cancelled) return;
-      setMap(res);
-      setReady(true);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+      emojiSnapshot = { map: res || {}, ready: true };
+      emitEmojiChange();
+    } catch {
+      // Even if we fail, consider it "ready" to avoid per-component spinners/retries.
+      emojiSnapshot = { map: memMap || {}, ready: true };
+      emitEmojiChange();
+    }
+  })();
+}
 
-  const stable = useMemo(() => map || {}, [map]);
-  return { map: stable, ready };
+function subscribeEmoji(listener: () => void) {
+  startEmojiStore();
+  emojiListeners.add(listener);
+  return () => {
+    emojiListeners.delete(listener);
+  };
+}
+
+function getEmojiSnapshot(): EmojiSnapshot {
+  startEmojiStore();
+  return emojiSnapshot;
+}
+
+export function useBiliEmojiMap() {
+  const snap = useSyncExternalStore(subscribeEmoji, getEmojiSnapshot, getEmojiSnapshot);
+  const stable = useMemo(() => snap.map || {}, [snap.map]);
+  return { map: stable, ready: snap.ready };
 }

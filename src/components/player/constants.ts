@@ -76,10 +76,10 @@ export const GESTURE = {
   VERTICAL_THRESHOLD: 30,
   /** 水平手势触发阈值 */
   HORIZONTAL_THRESHOLD: 50,
-  /** 音量/亮度调节灵敏度 */
-  VOLUME_SENSITIVITY: 200,
+  /** 音量/亮度调节灵敏度 (越大越不灵敏，需要滑动更长距离) */
+  VOLUME_SENSITIVITY: 300,
   /** 快进灵敏度 (像素/秒) */
-  SEEK_SENSITIVITY: 10,
+  SEEK_SENSITIVITY: 15,
   /** 双击快进/快退秒数 */
   DOUBLE_TAP_SEEK: 10,
 } as const;
@@ -91,9 +91,9 @@ export const DEFAULTS = {
   /** 默认亮度 */
   BRIGHTNESS: 1,
   /** 最小亮度 */
-  MIN_BRIGHTNESS: 0.2,
+  MIN_BRIGHTNESS: 0.05,
   /** 最大亮度 */
-  MAX_BRIGHTNESS: 1.5,
+  MAX_BRIGHTNESS: 1,
   /** 默认画质 */
   QUALITY: 80,
 } as const;

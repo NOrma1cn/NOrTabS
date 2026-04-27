@@ -26,6 +26,7 @@ const initialState: PlayerState = {
   isPlaying: true,
   currentTime: 0,
   duration: 0,
+  bufferedTime: 0,
   buffering: true,
   volume: DEFAULTS.VOLUME,
   brightness: DEFAULTS.BRIGHTNESS,
@@ -34,6 +35,8 @@ const initialState: PlayerState = {
   showSubtitle: false, // 默认不显示字幕，需要用户开启
   isFullscreen: false,
   isSeeking: false,
+  isSettingsActive: false,
+  playbackSpeed: 1.0,
 };
 
 export function usePlayerCore(options: UsePlayerCoreOptions) {
@@ -94,12 +97,6 @@ export function usePlayerCore(options: UsePlayerCoreOptions) {
 
   // 视频加载完成
   const handleLoad = useCallback((data: OnLoadData) => {
-    console.log('[NativePlayer] onLoad - ExoPlayer loaded', {
-      duration: data.duration,
-      naturalSize: data.naturalSize,
-      videoTracks: data.videoTracks?.length,
-      audioTracks: data.audioTracks?.length,
-    });
     updateState({ duration: data.duration, buffering: false });
 
     if (initialPosition > 0) {

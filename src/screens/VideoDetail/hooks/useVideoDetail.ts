@@ -8,9 +8,12 @@ import {
   fetchVideoDetail,
   fetchHotReplies,
   fetchReplies,
-  fetchVideoTags,
   fetchUpStats,
   fetchVideoSubtitles,
+  fetchPlayerInfo,
+  fetchVideoTags,
+  fetchVideoTagsWithCid,
+  type ViewPoint,
 } from '../../../api/bilibili';
 import { extractReplyEmojiMap } from '../../../utils/biliEmoji';
 import type { VideoCard } from '../../../types/video';
@@ -19,14 +22,21 @@ export interface DetailState {
   title: string;
   desc: string;
   upName: string;
+  cover: string;
   play: number;
   danmaku: number;
+  like?: number; // 新增
+  coin?: number; // 新增
+  fav?: number; // 新增
   aid?: number;
   cid?: number;
   tag?: string;
   duration?: number;
   upMid?: number;
   upFans?: number;
+  upFace?: string;
+  upArchiveCount?: number;
+  publishDate?: string;
 }
 
 export interface PageInfo {
@@ -137,9 +147,11 @@ export { mapReplyToCommentItem };
 
 interface UseVideoDetailOptions {
   video?: VideoCard;
+  offline?: boolean;
 }
 
-export function useVideoDetail({ video }: UseVideoDetailOptions) {
+export function useVideoDetail({ video, offline = false }: UseVideoDetailOptions) {
+  const isOffline = offline || !!video?.offlineSource;
   const initialAid = typeof video?.aid === 'number' && video.aid > 0 ? video.aid : undefined;
   const [resolvedAid, setResolvedAid] = useState<number | undefined>(initialAid);
 
@@ -147,6 +159,7 @@ export function useVideoDetail({ video }: UseVideoDetailOptions) {
     title: video?.title || '',
     desc: '',
     upName: video?.upName || '',
+    cover: video?.cover || '', // 初始化
     play: video?.play || 0,
     danmaku: video?.danmaku || 0,
     aid: initialAid,
@@ -162,14 +175,16 @@ export function useVideoDetail({ video }: UseVideoDetailOptions) {
   const [tickerComments, setTickerComments] = useState<CommentItem[]>([]);
   const [bgmTag, setBgmTag] = useState<BgmTag | null>(null);
   const [subtitles, setSubtitles] = useState<SubtitleInfo[]>([]);
+  const [viewPoints, setViewPoints] = useState<ViewPoint[]>([]);
 
   // 计算有效的 aid
   const commentOid = useMemo(() => {
+    if (isOffline) return undefined;
     if (typeof detail?.aid === 'number' && detail.aid > 0) return detail.aid;
     if (typeof resolvedAid === 'number' && resolvedAid > 0) return resolvedAid;
     if (typeof initialAid === 'number' && initialAid > 0) return initialAid;
     return undefined;
-  }, [detail?.aid, resolvedAid, initialAid]);
+  }, [detail?.aid, resolvedAid, initialAid, isOffline]);
 
   // 合并视频信息
   const merged = useMemo(
@@ -177,6 +192,7 @@ export function useVideoDetail({ video }: UseVideoDetailOptions) {
       title: detail.title || video?.title || '',
       desc: detail.desc || '',
       upName: detail.upName || video?.upName || '',
+      cover: detail.cover || video?.cover || '', // 合并
       play: detail.play || video?.play || 0,
       danmaku: detail.danmaku || video?.danmaku || 0,
       tag: detail.tag || video?.tag || '',
@@ -185,6 +201,7 @@ export function useVideoDetail({ video }: UseVideoDetailOptions) {
     [detail, video]
   );
 
+
   // 是否有可用字幕
   const hasSubtitle = useMemo(() => {
     return Array.isArray(subtitles) && subtitles.length > 0;
@@ -192,6 +209,7 @@ export function useVideoDetail({ video }: UseVideoDetailOptions) {
 
   // 获取视频详情
   useEffect(() => {
+    if (isOffline) return;
     if (!video?.bvid) return;
 
     let cancelled = false;
@@ -211,14 +229,19 @@ export function useVideoDetail({ video }: UseVideoDetailOptions) {
             title: res.title || video.title,
             desc: res.desc || '',
             upName: res.owner?.name || video.upName,
+            cover: res.pic || video.cover,
             play: res.stat?.view ?? video.play,
             danmaku: res.stat?.danmaku ?? video.danmaku,
+            like: res.stat?.like,
+            coin: res.stat?.coin,
+            fav: res.stat?.favorite,
             aid: typeof (res as any).aid === 'number' ? ((res as any).aid as number) : undefined,
             cid: pagesData[0]?.cid,
             tag: res.tname,
             duration: res.duration,
             upMid: ownerMid,
             upFans: undefined,
+            publishDate: (res as any).pubdate ? new Date((res as any).pubdate * 1000).toLocaleDateString() : undefined,
           });
 
           // 预取热门评论用于滚动卡片
@@ -254,25 +277,7 @@ export function useVideoDetail({ video }: UseVideoDetailOptions) {
             }
           }
 
-          // 获取 BGM 标签
-          if (oid && oid > 0) {
-            (async () => {
-              try {
-                const tags = await fetchVideoTags(oid);
-                if (cancelled) return;
-                const bgm = (tags || []).find((t) => t?.tag_type === 'bgm' && typeof t?.tag_name === 'string');
-                if (bgm && typeof bgm.tag_name === 'string' && bgm.tag_name) {
-                  setBgmTag({
-                    tagName: bgm.tag_name,
-                    musicId: typeof bgm.music_id === 'string' ? bgm.music_id : undefined,
-                    jumpUrl: typeof bgm.jump_url === 'string' ? bgm.jump_url : undefined,
-                  });
-                }
-              } catch {
-                // ignore
-              }
-            })();
-          }
+          // 获取 BGM 逻辑已移至下方的 useEffect 统一处理
 
           // 设置分P
           setPages(
@@ -357,7 +362,7 @@ export function useVideoDetail({ video }: UseVideoDetailOptions) {
             setCollectionTitle(undefined);
           }
 
-          // 获取 UP 主粉丝数
+          // 获取 UP 主详细统计
           if (ownerMid) {
             try {
               const up = await fetchUpStats(ownerMid);
@@ -365,6 +370,8 @@ export function useVideoDetail({ video }: UseVideoDetailOptions) {
                 ...prev,
                 upMid: ownerMid,
                 upFans: up.fans,
+                upFace: up.face,
+                upArchiveCount: up.archiveCount,
               }));
             } catch (e) {
               console.error('Failed to fetch up stats:', e);
@@ -379,18 +386,63 @@ export function useVideoDetail({ video }: UseVideoDetailOptions) {
     return () => {
       cancelled = true;
     };
-  }, [video?.bvid]);
+  }, [video?.bvid, isOffline]);
 
   // 切换视频时重置状态
   useEffect(() => {
     setResolvedAid(typeof video?.aid === 'number' && video.aid > 0 ? video.aid : undefined);
     setTickerComments([]);
     setBgmTag(null);
+    setViewPoints([]);
     setDetail((prev) => ({
       ...prev,
       aid: typeof video?.aid === 'number' && video.aid > 0 ? video.aid : undefined,
     }));
   }, [video?.bvid, video?.aid]);
+
+  // 监听 cid 变化，同步更新播放器附加信息（BGM、分段等）
+  useEffect(() => {
+    if (isOffline) return;
+    const cid = detail.cid;
+    if (!video?.bvid || !cid) return;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const info = await fetchPlayerInfo(video.bvid, cid);
+        if (cancelled) return;
+
+        if (info.viewPoints && Array.isArray(info.viewPoints)) {
+          setViewPoints(info.viewPoints);
+        } else {
+          setViewPoints([]);
+        }
+
+        if (info.bgmInfo) {
+          setBgmTag({
+            tagName: info.bgmInfo.music_title,
+            musicId: info.bgmInfo.music_id,
+            jumpUrl: info.bgmInfo.jump_url,
+          });
+        } else {
+          setBgmTag(null);
+        }
+      } catch {
+        if (!cancelled) setBgmTag(null);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [video?.bvid, detail.cid, isOffline]);
+
+  // Fetch tags (music tags are extracted from the result)
+  useEffect(() => {
+    if (isOffline) return;
+    if (!detail.aid || !detail.cid) return;
+    fetchVideoTagsWithCid(detail.aid, detail.cid).catch(() => {});
+  }, [detail.aid, detail.cid, isOffline]);
 
   // 更新 cid（切换分P时使用）
   const updateCid = (cid: number, duration?: number) => {
@@ -413,6 +465,7 @@ export function useVideoDetail({ video }: UseVideoDetailOptions) {
     bgmTag,
     subtitles,
     hasSubtitle,
+    viewPoints,
     merged,
     updateCid,
   };

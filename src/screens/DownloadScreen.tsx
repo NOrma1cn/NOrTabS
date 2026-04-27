@@ -1,182 +1,99 @@
-import { FlashList } from '@shopify/flash-list';
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, {
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+} from "react";
 import {
   View,
   Text,
   StyleSheet,
   Pressable,
-  ActivityIndicator,
-  useWindowDimensions,
-} from 'react-native';
-import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  withTiming,
-  withSequence,
-  withRepeat,
-  interpolate,
-  Extrapolation,
-  FadeOut,
-  Layout,
-  Easing,
-  runOnJS,
-} from 'react-native-reanimated';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useColors, useTheme } from '../theme/ThemeContext';
-import { fetchPopularVideos } from '../api/bilibili';
-import SmartImage from '@components/SmartImage';
-import type { VideoCard } from '../types/video';
+  ScrollView,
+  Alert,
+  TextInput,
+  Animated,
+} from "react-native";
+import { DeviceEventEmitter } from "react-native";
+import Svg, {
+  Path,
+  Line,
+  Circle,
+  Defs,
+  LinearGradient,
+  Stop,
+} from "react-native-svg";
+import { LinearGradient as ExpoLinearGradient } from "expo-linear-gradient";
+import { Image as ExpoImage } from "expo-image";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { useColors } from "../theme/ThemeContext";
+import { useGlobalPlayerActions } from "../context/GlobalPlayerContext";
+import { useSettings } from "../config/useSettings";
+import { fetchPopularVideos } from "../api/bilibili";
+import type { VideoCard } from "../types/video";
+import {
+  DOWNLOADS_CHANGED_EVENT,
+  enqueueDownload,
+  getDownloadsState,
+  pauseDownload,
+  removeDownloaded as removeDownloadedItem,
+  removeTask as removeDownloadTask,
+  resumeDownload,
+  downloadedToVideoCard,
+} from "../downloads/downloadManager";
+import type { DownloadTask, DownloadedVideoItem } from "../downloads/types";
+import * as RNFS from "react-native-fs";
+import {
+  getZoneInfo,
+  getZoneDisplayName,
+  MAIN_ZONES,
+} from "../utils/videoZone";
 
-// 创建动画组件
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
-
-type Props = {
-  offline?: boolean;
-};
-
-// 下载任务状态
-type DownloadStatus = 'waiting' | 'downloading' | 'paused' | 'completed' | 'error';
-
-// 下载任务项
-interface DownloadTask {
-  id: string;
-  bvid: string;
-  title: string;
-  cover: string;
-  upName: string;
-  duration: number;
-  fileSize?: number;
-  downloadedSize?: number;
-  progress: number;
-  status: DownloadStatus;
-  quality?: string;
-  createdAt: number;
+// ============ UTILITY FUNCTIONS ============
+function formatQualityLabel(qn: number): string {
+  switch (qn) {
+    case 127:
+      return "8K";
+    case 120:
+      return "4K";
+    case 116:
+      return "1080P60";
+    case 112:
+      return "1080P+";
+    case 80:
+      return "1080P";
+    case 74:
+      return "720P60";
+    case 64:
+      return "720P";
+    case 32:
+      return "480P";
+    case 16:
+      return "360P";
+    default:
+      return `${qn}`;
+  }
 }
 
-// 已下载视频项
-interface DownloadedVideo {
-  id: string;
-  bvid: string;
-  title: string;
-  cover: string;
-  upName: string;
-  duration: number;
-  fileSize: number;
-  quality: string;
-  downloadedAt: number;
-  lastPlayedAt?: number;
-  playProgress?: number;
-}
-
-// 侧边栏分类
-type CategoryId = 'downloaded' | 'downloading' | 'available';
-
-interface Category {
-  id: CategoryId;
-  title: string;
-  icon: string;
-  count: number;
-}
-
-// 模拟数据生成
-function generateMockDownloadedVideos(): DownloadedVideo[] {
-  return [
-    {
-      id: '1',
-      bvid: 'BV1xx411c7mD',
-      title: '【4K超清】绝美风景合集 - 放松心情必备',
-      cover: 'https://i0.hdslb.com/bfs/archive/5ea21d48c7f2fdf48e5e74e4f9894d1d5da0f01c.jpg',
-      upName: '自然频道',
-      duration: 1800,
-      fileSize: 524288000,
-      quality: '4K 超清',
-      downloadedAt: Date.now() - 86400000,
-      lastPlayedAt: Date.now() - 3600000,
-      playProgress: 45,
-    },
-    {
-      id: '2',
-      bvid: 'BV1xx411c7mE',
-      title: '编程入门教程 - React Native 从零开始',
-      cover: 'https://i0.hdslb.com/bfs/archive/6d6c9b6e1e5a6a5b5c5d5e5f5g5h5i5j5k5l5m5n.jpg',
-      upName: '技术达人',
-      duration: 3600,
-      fileSize: 1073741824,
-      quality: '1080P 高清',
-      downloadedAt: Date.now() - 172800000,
-      playProgress: 100,
-    },
-  ];
-}
-
-function generateMockDownloadTasks(): DownloadTask[] {
-  return [
-    {
-      id: 't1',
-      bvid: 'BV1xx411c7mF',
-      title: '【纪录片】宇宙探索之旅 EP01',
-      cover: 'https://i0.hdslb.com/bfs/archive/7e7f8g8h8i8j8k8l8m8n8o8p8q8r8s8t8u8v8w8x.jpg',
-      upName: '科学频道',
-      duration: 2700,
-      fileSize: 786432000,
-      downloadedSize: 393216000,
-      progress: 50,
-      status: 'downloading',
-      quality: '1080P',
-      createdAt: Date.now() - 600000,
-    },
-    {
-      id: 't2',
-      bvid: 'BV1xx411c7mG',
-      title: '美食制作 - 家常菜教程合集',
-      cover: 'https://i0.hdslb.com/bfs/archive/8f8g9h9i9j9k9l9m9n9o9p9q9r9s9t9u9v9w9x9y.jpg',
-      upName: '美食家',
-      duration: 1200,
-      fileSize: 314572800,
-      downloadedSize: 78643200,
-      progress: 25,
-      status: 'paused',
-      quality: '720P',
-      createdAt: Date.now() - 1200000,
-    },
-    {
-      id: 't3',
-      bvid: 'BV1xx411c7mH',
-      title: '音乐MV - 2024热门歌曲混剪',
-      cover: 'https://i0.hdslb.com/bfs/archive/9g9h0i0j0k0l0m0n0o0p0q0r0s0t0u0v0w0x0y0z.jpg',
-      upName: '音乐达人',
-      duration: 600,
-      fileSize: 157286400,
-      downloadedSize: 0,
-      progress: 0,
-      status: 'waiting',
-      quality: '1080P',
-      createdAt: Date.now() - 1800000,
-    },
-  ];
-}
-
-// 格式化文件大小
 function formatFileSize(bytes?: number): string {
-  if (!bytes) return '--';
-  if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(1) + ' GB';
-  if (bytes >= 1048576) return (bytes / 1048576).toFixed(0) + ' MB';
-  if (bytes >= 1024) return (bytes / 1024).toFixed(0) + ' KB';
-  return bytes + ' B';
+  if (!bytes) return "--";
+  if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(1) + " GB";
+  if (bytes >= 1048576) return (bytes / 1048576).toFixed(0) + " MB";
+  if (bytes >= 1024) return (bytes / 1024).toFixed(0) + " KB";
+  return bytes + " B";
 }
 
-// 格式化时长
 function formatDuration(seconds: number): string {
-  if (!seconds || seconds <= 0) return '00:00';
+  if (!seconds || seconds <= 0) return "00:00";
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = seconds % 60;
-  const mm = String(m).padStart(2, '0');
-  const ss = String(s).padStart(2, '0');
+  const mm = String(m).padStart(2, "0");
+  const ss = String(s).padStart(2, "0");
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
-// 格式化时间
 function formatTimeAgo(timestamp: number): string {
   const diff = Date.now() - timestamp;
   const minutes = Math.floor(diff / 60000);
@@ -186,1214 +103,1974 @@ function formatTimeAgo(timestamp: number): string {
   if (days > 0) return `${days}天前`;
   if (hours > 0) return `${hours}小时前`;
   if (minutes > 0) return `${minutes}分钟前`;
-  return '刚刚';
+  return "刚刚";
 }
 
-// 获取状态文本和颜色
-function getStatusInfo(status: DownloadStatus, colors: any): { text: string; color: string } {
-  switch (status) {
-    case 'downloading':
-      return { text: '下载中', color: colors.accent };
-    case 'paused':
-      return { text: '已暂停', color: colors.textSecondary };
-    case 'waiting':
-      return { text: '等待中', color: colors.textSecondary };
-    case 'completed':
-      return { text: '已完成', color: '#34c759' };
-    case 'error':
-      return { text: '下载失败', color: colors.danger };
-    default:
-      return { text: '未知', color: colors.textSecondary };
-  }
-}
+// ============ LOCAL STYLES ============
+const localStyles = StyleSheet.create({
+  libWrapper: { flex: 1, flexDirection: "row" },
+  subSidebar: { width: 220, borderRightWidth: 1, padding: 15 },
+  subSidebarHeader: {
+    fontSize: 10,
+    fontWeight: "bold",
+    letterSpacing: 1,
+    marginBottom: 20,
+    marginLeft: 10,
+  },
+  subSidebarBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 12,
+    borderRadius: 12,
+    marginBottom: 4,
+  },
+  subSidebarIconWrap: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 12,
+  },
+  subSidebarBtnText: { fontSize: 14, fontWeight: "600" },
+  subSidebarBadge: {
+    marginLeft: "auto",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 10,
+  },
+  subSidebarBadgeText: { color: "#000", fontSize: 10, fontWeight: "bold" },
+  libContainer: { flex: 1 },
+  libContent: { paddingHorizontal: 30, paddingBottom: 40 },
+  listLayout: { gap: 12 },
+  downloadRow: {
+    flexDirection: "row",
+    padding: 14,
+    borderRadius: 18,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#1A1A1A",
+    backgroundColor: "#111",
+  },
+  rowIconContainer: {
+    width: 56,
+    height: 56,
+    borderRadius: 8,
+    marginRight: 16,
+    position: "relative",
+  },
+  fallbackIcon: {
+    width: "100%",
+    height: "100%",
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  statusBadge: {
+    position: "absolute",
+    bottom: -4,
+    right: -4,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: "#D4FF58",
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 2,
+    borderColor: "#111",
+  },
+  rowTitle: { fontSize: 14, fontWeight: "bold", flex: 1, color: "#EEE" },
+  newProgBg: {
+    flex: 1,
+    height: 6,
+    backgroundColor: "#080808",
+    borderRadius: 3,
+    overflow: "hidden",
+  },
+  newProgFill: { height: "100%", borderRadius: 3 },
+  rowMetaText: { fontSize: 10, fontWeight: "bold", color: "#666" },
+  rowActionGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#080808",
+    borderRadius: 10,
+    paddingHorizontal: 4,
+  },
+  rowActionBtn: { padding: 8 },
+  addBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+    gap: 6,
+  },
+  addBtnText: { fontSize: 13, fontWeight: "600" },
+  gridLayout: { flexDirection: "row", flexWrap: "wrap", gap: 20 },
+  libCard: {
+    width: "23%",
+    borderRadius: 16,
+    padding: 12,
+    borderBottomWidth: 2,
+    borderBottomColor: "#1A1A1A",
+  },
+  libCardThumb: {
+    width: "100%",
+    aspectRatio: 1.6,
+    borderRadius: 10,
+    marginBottom: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    position: "relative",
+  },
+  durationBadge: {
+    position: "absolute",
+    right: 6,
+    bottom: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    fontSize: 11,
+    fontWeight: "500",
+    color: "#fff",
+  },
+  libCardTitle: {
+    fontSize: 13,
+    fontWeight: "bold",
+    marginBottom: 6,
+    lineHeight: 18,
+  },
+  libCardMeta: { fontSize: 11 },
+  cardActionBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyText: { fontSize: 14, textAlign: "center", marginTop: 100 },
+  zoneChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "transparent",
+  },
+  zoneChipText: { fontSize: 12, fontWeight: "500" },
+});
 
-// ============ 动画组件 ============
+// ============ SPEED CHART COMPONENT ============
+// Frontend-only speed computation: derive bytes/sec from downloadedBytes deltas.
+const SpeedLineChart = ({
+  mini,
+  colors,
+  downloadTasks,
+}: {
+  mini?: boolean;
+  colors: any;
+  downloadTasks: DownloadTask[];
+}) => {
+  // 基于增量的实时速度计算，避免平均值被长时间平摊为 0
+  const prevBytesRef = useRef<Record<string, { bytes: number; ts: number }>>(
+    {},
+  );
+  const tasksRef = useRef<DownloadTask[]>(downloadTasks);
+  const hadDownloadingRef = useRef(false);
 
-// 动画按钮组件
-interface AnimatedButtonProps {
-  onPress: () => void;
-  style?: any;
-  children: React.ReactNode;
-  disabled?: boolean;
-}
+  // 重要：下载任务更新频率可能高于 1s（native 约 500ms 一次）。
+  // 如果定时器 effect 依赖 downloadTasks，会导致 interval 在触发前被频繁清理，表现为“始终 0.0”。
+  // 这里用 ref 持有最新值，让 interval 只创建一次。
+  useEffect(() => {
+    tasksRef.current = downloadTasks;
 
-function AnimatedButton({ onPress, style, children, disabled }: AnimatedButtonProps) {
-  const scale = useSharedValue(1);
-  const { reduceMotion } = useTheme();
+    // If we just transitioned from downloading -> not downloading, drop speed immediately
+    // (don't wait for the 1s sampling tick).
+    const hasDownloading = downloadTasks.some(
+      (t) => t.status === "downloading",
+    );
+    if (!hasDownloading && hadDownloadingRef.current) {
+      prevBytesRef.current = {};
+      setCurrentSpeed(0);
+      setSpeedHistory((prev) => {
+        const history = prev.length > 0 ? prev : Array(60).fill(0);
+        return [...history.slice(1), 0];
+      });
+    }
+    hadDownloadingRef.current = hasDownloading;
+  }, [downloadTasks]);
 
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }],
+  const getRealTimeSpeed = useCallback(() => {
+    const nextTasks = tasksRef.current;
+    const tasks = nextTasks;
+
+    const downloadingTasks = tasks.filter((t) => t.status === "downloading");
+    if (downloadingTasks.length === 0) {
+      // Paused/queued => should not keep the previous speed.
+      prevBytesRef.current = {};
+      return 0;
+    }
+
+    // 退化到前端增量计算
+    const nowTs = Date.now();
+    let totalBytesPerSec = 0;
+    const nextPrev: Record<string, { bytes: number; ts: number }> = {};
+
+    downloadingTasks.forEach((task) => {
+      const progress = Number.isFinite(task.progress)
+        ? Number(task.progress)
+        : 0;
+      const total = Number.isFinite(task.totalBytes)
+        ? Number(task.totalBytes)
+        : 0;
+      const bytesFromProgress = total > 0 ? (total * progress) / 100 : 0;
+      const bytes = Number.isFinite(task.downloadedBytes)
+        ? Number(task.downloadedBytes)
+        : bytesFromProgress;
+
+      const prev = prevBytesRef.current[task.id];
+      if (prev && bytes >= prev.bytes) {
+        const dt = (nowTs - prev.ts) / 1000;
+        if (dt > 0.2) {
+          const delta = bytes - prev.bytes;
+          totalBytesPerSec += delta / dt;
+        }
+      }
+      nextPrev[task.id] = { bytes, ts: nowTs };
+    });
+
+    prevBytesRef.current = nextPrev;
+    const mbPerSec = totalBytesPerSec / (1024 * 1024);
+    const speed = Number.isFinite(mbPerSec) ? mbPerSec : 0;
+
+    return speed;
+  }, []);
+
+  const [speedHistory, setSpeedHistory] = useState<number[]>(Array(60).fill(0));
+  const [currentSpeed, setCurrentSpeed] = useState(0);
+
+  // 定时更新速度
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const realSpeed = getRealTimeSpeed();
+      setCurrentSpeed(realSpeed);
+      setSpeedHistory((prev) => {
+        const history = prev.length > 0 ? prev : Array(60).fill(0);
+        const newHistory = [...history.slice(1), realSpeed];
+        return newHistory;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [getRealTimeSpeed]);
+
+  const width = 1000;
+  const height = mini ? 150 : 200;
+  const data = speedHistory.length > 0 ? speedHistory : [0];
+  const dataMax = Math.max(...data, 1); // 至少为 1，避免除零
+  const yAxisMax = Math.ceil(dataMax / 10) * 10;
+
+  const getPath = () => {
+    const points = data.length > 1 ? data : [0, 0];
+    const firstY = height - (points[0] / yAxisMax) * height;
+    let d = `M 0 ${Number.isFinite(firstY) ? firstY : height}`;
+    const step = points.length > 1 ? width / (points.length - 1) : width;
+    for (let i = 0; i < points.length - 1; i++) {
+      const x1 = i * step;
+      const y1 = height - (points[i] / yAxisMax) * height;
+      const x2 = (i + 1) * step;
+      const y2 = height - (points[i + 1] / yAxisMax) * height;
+      const cx = (x1 + x2) / 2;
+      d += ` C ${cx} ${Number.isFinite(y1) ? y1 : height}, ${cx} ${Number.isFinite(y2) ? y2 : height}, ${x2} ${Number.isFinite(y2) ? y2 : height}`;
+    }
+    return d;
+  };
+
+  const areaPath = `${getPath()} L ${width} ${height} L 0 ${height} Z`;
+  const linePath = getPath();
+  const lastX = width;
+  const lastY = height - ((data[data.length - 1] || 0) / yAxisMax) * height;
+
+  const yAxisSteps = [1, 0.75, 0.5, 0.25, 0].map((p) => ({
+    value: Math.round(yAxisMax * p),
+    isMajor: p === 0 || p === 0.5 || p === 1,
   }));
 
-  const handlePressIn = () => {
-    if (reduceMotion) return;
-    scale.value = withTiming(0.95, { duration: 100 });
-  };
-
-  const handlePressOut = () => {
-    if (reduceMotion) return;
-    scale.value = withTiming(1, { duration: 100 });
-  };
+  const speedInteger = Math.floor(currentSpeed);
+  const speedDecimal = (currentSpeed % 1).toFixed(1).substring(1);
 
   return (
-    <AnimatedPressable
-      onPress={onPress}
-      onPressIn={handlePressIn}
-      onPressOut={handlePressOut}
-      style={[animatedStyle, style]}
-      disabled={disabled}
+    <View
+      style={{ marginTop: mini ? 0 : 15, height: height + 10, marginRight: 15 }}
     >
-      {children}
-    </AnimatedPressable>
+      {mini && (
+        <View
+          pointerEvents="none"
+          style={{ position: "absolute", top: 10, right: 40, zIndex: -1 }}
+        >
+          <Text
+            style={{
+              color: colors.accent,
+              fontSize: 120,
+              fontWeight: "900",
+              opacity: 0.2,
+              textAlign: "right",
+            }}
+          >
+            {speedInteger}
+            <Text style={{ fontSize: 80 }}>{speedDecimal}</Text>
+          </Text>
+        </View>
+      )}
+      <View style={{ flexDirection: "row", height: height + 10 }}>
+        <View
+          style={{ width: 45, justifyContent: "space-between", height: height }}
+        >
+          {yAxisSteps.map((item, idx) => (
+            <Text
+              key={idx}
+              style={{
+                color: item.isMajor ? "#666" : "#333",
+                fontSize: item.isMajor ? 11 : 9,
+                fontWeight: item.isMajor ? "bold" : "normal",
+                textAlign: "right",
+                paddingRight: 8,
+              }}
+            >
+              {item.value}
+            </Text>
+          ))}
+        </View>
+        <View style={{ flex: 1 }}>
+          <Svg
+            height={height}
+            width="100%"
+            viewBox={`0 0 ${width + 10} ${height}`}
+            style={{ overflow: "visible" }}
+          >
+            <Defs>
+              <LinearGradient id="areaGradient" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor={colors.accent} stopOpacity="0.2" />
+                <Stop offset="1" stopColor={colors.accent} stopOpacity="0" />
+              </LinearGradient>
+            </Defs>
+            <Path d={areaPath} fill="url(#areaGradient)" />
+            <Path
+              d={linePath}
+              fill="none"
+              stroke={colors.accent}
+              strokeWidth={3}
+              strokeLinecap="round"
+            />
+            <Circle cx={lastX} cy={lastY} r="5" fill={colors.accent} />
+            <Line
+              x1="0"
+              y1="0"
+              x2="0"
+              y2={height}
+              stroke="#222"
+              strokeWidth="1"
+            />
+          </Svg>
+        </View>
+      </View>
+    </View>
   );
-}
+};
 
-// 进度条动画组件
-interface AnimatedProgressBarProps {
-  progress: number;
-  isActive: boolean;
-  color: string;
-  backgroundColor: string;
-}
+// ============ DOWNLOAD ROW COMPONENT ============
+const ActiveDownloadRow = ({
+  item,
+  colors,
+  onPause,
+  onResume,
+  onRemove,
+}: any) => {
+  const isError = item.status === "error";
+  const isPaused = item.status === "paused";
+  const isWaiting = item.status === "queued";
+  const isDownloading = item.status === "downloading";
 
-function AnimatedProgressBar({ progress, isActive, color, backgroundColor }: AnimatedProgressBarProps) {
-  const progressAnim = useSharedValue(0);
-  const shimmerAnim = useSharedValue(0);
-  const { reduceMotion } = useTheme();
+  // Animation for the sliding thumb
+  const slideAnim = useRef(new Animated.Value(isDownloading ? 1 : 0)).current;
+
+  // Animation for the shimmer (left-to-right pulse)
+  const shimmerAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    progressAnim.value = withTiming(progress, {
-      duration: reduceMotion ? 0 : 500,
-      easing: Easing.out(Easing.cubic),
-    });
-  }, [progress, reduceMotion]);
+    Animated.spring(slideAnim, {
+      toValue: isDownloading ? 1 : 0,
+      useNativeDriver: true,
+      friction: 7,
+      tension: 40
+    }).start();
+  }, [isDownloading, slideAnim]);
 
   useEffect(() => {
-    if (isActive && !reduceMotion) {
-      shimmerAnim.value = withRepeat(
-        withTiming(1, { duration: 1500, easing: Easing.linear }),
-        -1,
-        false
+    if (isDownloading) {
+      shimmerAnim.setValue(0);
+      const animation = Animated.loop(
+        Animated.sequence([
+          Animated.timing(shimmerAnim, {
+            toValue: 1,
+            duration: 1500,
+            useNativeDriver: true,
+          }),
+          Animated.timing(shimmerAnim, {
+            toValue: 0,
+            duration: 0,
+            useNativeDriver: true,
+          }),
+        ])
       );
-    } else {
-      shimmerAnim.value = 0;
+      animation.start();
+      return () => {
+        animation.stop();
+        shimmerAnim.setValue(0);
+      };
     }
-  }, [isActive, reduceMotion]);
+  }, [isDownloading, shimmerAnim]);
 
-  const progressStyle = useAnimatedStyle(() => ({
-    width: `${progressAnim.value}%`,
-    backgroundColor: color,
-  }));
+  const getStatusConfig = () => {
+    switch (item.status) {
+      case "downloading":
+        const bytesFromProgress =
+          typeof item.totalBytes === "number" &&
+          typeof item.progress === "number"
+            ? (item.totalBytes * item.progress) / 100
+            : 0;
+        const bytes =
+          typeof item.downloadedBytes === "number"
+            ? item.downloadedBytes
+            : bytesFromProgress;
+        const dt = Math.max((item.updatedAt - item.createdAt) / 1000, 0.1);
+        const avgSpeed = bytes / dt;
+        const speed = formatFileSize(avgSpeed || 0);
+        return { color: colors.accent, label: speed, icon: "arrow-down", statusText: "下载中" };
+      case "paused":
+        return { color: "#888", label: "已暂停", icon: "pause", statusText: "暂停" };
+      case "queued":
+        return { color: "#A855F7", label: "排队中", icon: "clock-outline", statusText: "队列中" };
+      case "error":
+        return {
+          color: colors.danger || "#FF6B6B",
+          label: "下载失败",
+          icon: "alert-circle-outline",
+          statusText: "错误"
+        };
+      default:
+        return { color: "#444", label: "未知", icon: "help", statusText: "未知" };
+    }
+  };
 
-  const shimmerStyle = useAnimatedStyle(() => {
-    const translateX = interpolate(
-      shimmerAnim.value,
-      [0, 1],
-      [-100, 200],
-      Extrapolation.CLAMP
-    );
-    return {
-      transform: [{ translateX }],
-      opacity: isActive ? 0.3 : 0,
-    };
+  const config = getStatusConfig();
+  const progressPercent = Math.round(item.progress);
+
+  // Layout Constants for sliding rail
+  const RAIL_WIDTH = 90;
+  const THUMB_WIDTH = 44;
+  const TRAVEL_DIST = RAIL_WIDTH - THUMB_WIDTH;
+
+  const thumbTranslateX = slideAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, TRAVEL_DIST]
+  });
+
+  const shimmerTranslateX = shimmerAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-100, 100]
   });
 
   return (
-    <View style={[styles.taskProgressBg, { backgroundColor }]}>
-      <Animated.View style={[styles.taskProgressFill, progressStyle]}>
-        <Animated.View style={[styles.shimmer, shimmerStyle]} />
-      </Animated.View>
-    </View>
-  );
-}
-
-// 脉冲动画徽章
-interface PulseBadgeProps {
-  count: number;
-  backgroundColor: string;
-}
-
-function PulseBadge({ count, backgroundColor }: PulseBadgeProps) {
-  const pulseAnim = useSharedValue(1);
-  const { reduceMotion } = useTheme();
-
-  useEffect(() => {
-    if (!reduceMotion) {
-      pulseAnim.value = withRepeat(
-        withSequence(
-          withTiming(1.08, { duration: 800, easing: Easing.inOut(Easing.ease) }),
-          withTiming(1, { duration: 800, easing: Easing.inOut(Easing.ease) })
-        ),
-        -1,
-        true
-      );
-    }
-  }, [reduceMotion]);
-
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: pulseAnim.value }],
-  }));
-
-  return (
-    <Animated.View style={[styles.badge, { backgroundColor }, animatedStyle]}>
-      <Text style={styles.badgeText}>{count}</Text>
-    </Animated.View>
-  );
-}
-
-// 侧边栏分类项动画组件
-interface AnimatedCategoryItemProps {
-  category: Category;
-  isActive: boolean;
-  activeTasksCount: number;
-  onPress: () => void;
-  colors: any;
-  index: number;
-}
-
-function AnimatedCategoryItem({
-  category,
-  isActive,
-  activeTasksCount,
-  onPress,
-  colors,
-  index,
-}: AnimatedCategoryItemProps) {
-  const scale = useSharedValue(1);
-  const { reduceMotion } = useTheme();
-
-  const containerStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }],
-  }));
-
-  const handlePressIn = () => {
-    if (reduceMotion) return;
-    scale.value = withTiming(0.98, { duration: 80 });
-  };
-
-  const handlePressOut = () => {
-    if (reduceMotion) return;
-    scale.value = withTiming(1, { duration: 80 });
-  };
-
-  return (
-    <AnimatedPressable
+    <View
       style={[
-        styles.categoryItem,
-        containerStyle,
-        { backgroundColor: isActive ? colors.surfaceMuted : 'transparent' },
+        localStyles.downloadRow,
+        { overflow: "hidden", padding: 0, borderWidth: 0, backgroundColor: "#111" },
+        isError && { borderColor: "rgba(255, 107, 107, 0.3)", borderWidth: 1 },
       ]}
-      onPress={onPress}
-      onPressIn={handlePressIn}
-      onPressOut={handlePressOut}
     >
-      <View style={[styles.categoryIconBox, { backgroundColor: colors.accentSoft }]}>
-        <MaterialCommunityIcons
-          name={category.icon as any}
-          size={20}
-          color={isActive ? colors.accent : colors.textSecondary}
-        />
+      {/* --- BACKGROUND PROGRESS LAYER --- */}
+      <View
+        style={{
+          position: "absolute",
+          top: 0, bottom: 0, left: 0,
+          width: `${item.progress}%`,
+          backgroundColor: isError ? (colors.danger || "#FF6B6B") : config.color,
+          opacity: isDownloading ? 0.2 : 0.1,
+          zIndex: 0,
+          overflow: "hidden"
+        }}
+      >
+        {/* Shimmer Effect (Only when downloading) */}
+        {isDownloading && (
+          <Animated.View
+            style={{
+              position: "absolute",
+              top: 0, bottom: 0,
+              left: 0,
+              right: 0,
+              transform: [{ translateX: shimmerTranslateX }]
+            }}
+          >
+            <ExpoLinearGradient
+              colors={["transparent", "transparent", "rgba(255,255,255,0.5)", "transparent", "transparent"]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              locations={[0, 0.3, 0.5, 0.7, 1]}
+              style={{ flex: 1 }}
+            />
+          </Animated.View>
+        )}
       </View>
-      <View style={styles.categoryInfo}>
-        <Text style={[styles.categoryTitle, { color: isActive ? colors.textPrimary : colors.textSecondary }]}>
-          {category.title}
-        </Text>
-        <Text style={[styles.categoryCount, { color: colors.textSecondary }]}>
-          {category.count} 个项目
-        </Text>
-      </View>
-      {category.id === 'downloading' && activeTasksCount > 0 && (
-        <PulseBadge count={activeTasksCount} backgroundColor={colors.accent} />
-      )}
-    </AnimatedPressable>
-  );
-}
 
-// 列表项包装器 - 移除 Layout 动画，避免 Android 首次渲染卡顿
-interface AnimatedListItemProps {
-  children: React.ReactNode;
-  index: number;
-}
+      {/* --- CONTENT CONTAINER --- */}
+      <View style={{ flexDirection: "row", alignItems: "center", padding: 12, zIndex: 1 }}>
 
-function AnimatedListItem({ children }: AnimatedListItemProps) {
-  return <View>{children}</View>;
-}
-
-// 空状态动画组件
-function AnimatedEmptyState({ config, colors, offline, activeCategory }: any) {
-  const floatAnim = useSharedValue(0);
-  const { reduceMotion } = useTheme();
-
-  useEffect(() => {
-    if (!reduceMotion) {
-      floatAnim.value = withRepeat(
-        withSequence(
-          withTiming(-4, { duration: 2000, easing: Easing.inOut(Easing.ease) }),
-          withTiming(0, { duration: 2000, easing: Easing.inOut(Easing.ease) })
-        ),
-        -1,
-        true
-      );
-    }
-  }, [reduceMotion]);
-
-  const iconStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: floatAnim.value }],
-  }));
-
-  return (
-    <View style={styles.emptyContainer}>
-      <Animated.View style={[styles.emptyIconBox, { backgroundColor: colors.surfaceMuted }, iconStyle]}>
-        <MaterialCommunityIcons name={config.icon as any} size={48} color={colors.textSecondary} />
-      </Animated.View>
-      <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
-        {config.title}
-      </Text>
-      <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-        {config.subtitle}
-      </Text>
-      {offline && activeCategory === 'downloaded' && (
-        <View style={[styles.offlineBanner, { backgroundColor: colors.accentSoft }]}>
-          <MaterialCommunityIcons name="wifi-off" size={16} color={colors.accent} />
-          <Text style={[styles.offlineBannerText, { color: colors.accent }]}>当前处于离线模式</Text>
+        {/* Icon / Cover Area */}
+        <View style={localStyles.rowIconContainer}>
+          {item.cover ? (
+            <View style={{ width: "100%", height: "100%", backgroundColor: "#222", borderRadius: 8, overflow: "hidden" }}>
+              <ExpoImage
+                source={{ uri: item.cover }}
+                style={{ width: "100%", height: "100%" }}
+                contentFit="cover"
+                transition={200}
+              />
+            </View>
+          ) : (
+            <View style={[
+              localStyles.fallbackIcon,
+              { backgroundColor: isError ? "rgba(255, 107, 107, 0.1)" : "rgba(255,255,255,0.05)" }
+            ]}>
+              <MaterialCommunityIcons
+                name="movie-outline"
+                size={24}
+                color={isError ? (colors.danger || "#FF6B6B") : (isPaused ? "#444" : colors.accent)}
+              />
+            </View>
+          )}
+          {isDownloading && (
+            <View style={localStyles.statusBadge}>
+              <MaterialCommunityIcons name="arrow-down" size={10} color="#000" />
+            </View>
+          )}
         </View>
-      )}
+
+        {/* Content Area */}
+        <View style={{ flex: 1, marginRight: 15, justifyContent: "center" }}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 4 }}>
+            <Text style={[localStyles.rowTitle, isPaused && { color: "#888" }]} numberOfLines={1}>
+              {item.title}
+            </Text>
+          </View>
+
+          {/* Combined Meta & Status Info */}
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              {isDownloading ? (
+                <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "bold", fontFamily: "monospace" }}>
+                  {config.label}
+                </Text>
+              ) : (
+                <Text style={{ color: config.color, fontSize: 11, fontWeight: "bold" }}>
+                  {config.statusText}
+                </Text>
+              )}
+              <Text style={{ color: "#666", fontSize: 11 }}>|</Text>
+              <Text style={{ color: "#888", fontSize: 11 }}>{formatFileSize(item.totalBytes)}</Text>
+            </View>
+
+            <Text style={{
+              color: isDownloading ? colors.accent : (isPaused ? "#666" : "#EEE"),
+              fontSize: 14,
+              fontWeight: "900",
+              opacity: isDownloading ? 1 : 0.5
+            }}>
+              {progressPercent}%
+            </Text>
+          </View>
+        </View>
+
+        {/* Sliding Action Rail */}
+        <View style={{
+          width: RAIL_WIDTH,
+          height: 40,
+          borderRadius: 20,
+          backgroundColor: "rgba(0,0,0,0.3)",
+          justifyContent: "center",
+          borderWidth: 1,
+          borderColor: "rgba(255,255,255,0.1)",
+          overflow: "hidden"
+        }}>
+
+          {/* Delete Button (Fixed on the Right) */}
+          <Pressable
+            onPress={() => onRemove(item.id)}
+            style={{
+              position: "absolute",
+              right: 0,
+              width: THUMB_WIDTH,
+              height: "100%",
+              alignItems: "center",
+              justifyContent: "center",
+              zIndex: 1
+            }}
+          >
+            <MaterialCommunityIcons name="trash-can-outline" size={20} color={colors.danger || "#FF6B6B"} />
+          </Pressable>
+
+          {/* The Sliding Thumb */}
+          <Animated.View style={{
+            width: THUMB_WIDTH,
+            height: "100%",
+            borderRadius: 20,
+            backgroundColor: isError ? (colors.danger || "#FF6B6B") : (isDownloading ? colors.accent : "#333"),
+            transform: [{ translateX: thumbTranslateX }],
+            zIndex: 10,
+            borderWidth: 2,
+            borderColor: "#111",
+            shadowColor: "#000",
+            shadowOffset: { width: 0, height: 2 },
+            shadowOpacity: 0.5,
+            shadowRadius: 3,
+            elevation: 3
+          }}>
+            <Pressable
+              style={{ flex: 1, alignItems: "center", justifyContent: "center" }}
+              onPress={() => {
+                if (isError || isPaused || isWaiting) {
+                  onResume(item.id);
+                } else {
+                  onPause(item.id);
+                }
+              }}
+            >
+              <MaterialCommunityIcons
+                name={isError ? "refresh" : (isDownloading ? "pause" : "play")}
+                size={20}
+                color={isDownloading ? "#000" : "#FFF"}
+              />
+            </Pressable>
+          </Animated.View>
+
+        </View>
+      </View>
     </View>
   );
-}
+};
 
-// ============ 主组件 ============
+// ============ COMPLETED CARD COMPONENT ============
+const CompletedGridCard = ({ item, colors, onPress, onDelete }: any) => (
+  <View style={[localStyles.libCard, { backgroundColor: colors.surface }]}>
+    <Pressable style={{ flex: 1 }} onPress={() => onPress(item)}>
+      <View
+        style={[
+          localStyles.libCardThumb,
+          { backgroundColor: colors.surfaceMuted },
+        ]}
+      >
+        <MaterialCommunityIcons
+          name="movie-outline"
+          size={32}
+          color={colors.textSecondary}
+        />
+        <Text
+          style={[
+            localStyles.durationBadge,
+            { backgroundColor: "rgba(0,0,0,0.75)" },
+          ]}
+        >
+          {formatDuration(item.duration)}
+        </Text>
+        {/* 分区标签 */}
+        {item.tname && (
+          <View
+            style={{
+              position: "absolute",
+              top: 4,
+              right: 4,
+              backgroundColor: "rgba(0,0,0,0.6)",
+              paddingHorizontal: 6,
+              paddingVertical: 2,
+              borderRadius: 3,
+            }}
+          >
+            <Text style={{ color: "#FFF", fontSize: 9 }}>{item.tname}</Text>
+          </View>
+        )}
+      </View>
+      <Text
+        style={[localStyles.libCardTitle, { color: colors.textPrimary }]}
+        numberOfLines={2}
+      >
+        {item.title}
+      </Text>
+      <Text style={[localStyles.libCardMeta, { color: colors.textSecondary }]}>
+        {formatFileSize(item.bytes)} • {formatTimeAgo(item.downloadedAt)}
+      </Text>
+    </Pressable>
+    <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
+      <Pressable
+        style={[
+          localStyles.cardActionBtn,
+          { backgroundColor: colors.surfaceMuted },
+        ]}
+        onPress={() => onDelete(item.id)}
+      >
+        <MaterialCommunityIcons
+          name="delete-outline"
+          size={16}
+          color={colors.textSecondary}
+        />
+      </Pressable>
+    </View>
+  </View>
+);
+
+// ============ SUB SIDEBAR COMPONENT ============
+const SubSidebarItem = ({
+  active,
+  onPress,
+  icon,
+  label,
+  count,
+  colors,
+}: any) => (
+  <Pressable
+    style={[
+      localStyles.subSidebarBtn,
+      active && { backgroundColor: colors.surfaceMuted },
+    ]}
+    onPress={onPress}
+  >
+    <View
+      style={[
+        localStyles.subSidebarIconWrap,
+        { backgroundColor: colors.surface },
+      ]}
+    >
+      <MaterialCommunityIcons
+        name={icon}
+        size={20}
+        color={active ? colors.accent : colors.textSecondary}
+      />
+    </View>
+    <Text
+      style={[
+        localStyles.subSidebarBtnText,
+        { color: active ? colors.textPrimary : colors.textSecondary },
+      ]}
+    >
+      {label}
+    </Text>
+    {count !== undefined && count > 0 && (
+      <View
+        style={[
+          localStyles.subSidebarBadge,
+          { backgroundColor: colors.accent },
+        ]}
+      >
+        <Text style={localStyles.subSidebarBadgeText}>{count}</Text>
+      </View>
+    )}
+  </Pressable>
+);
+
+// ============ AVAILABLE VIDEO CARD ============
+const AvailableVideoCard = ({ item, colors, onAdd, isAdded }: any) => (
+  <View
+    style={[
+      localStyles.downloadRow,
+      { backgroundColor: colors.surface, borderColor: colors.borderSoft },
+    ]}
+  >
+    <View
+      style={[
+        localStyles.rowIconContainer,
+        { backgroundColor: colors.surfaceMuted, marginRight: 12 },
+      ]}
+    >
+      <MaterialCommunityIcons
+        name="play-circle"
+        size={22}
+        color={colors.accent}
+      />
+    </View>
+
+    <View style={{ flex: 1 }}>
+      <Text
+        style={[localStyles.rowTitle, { color: colors.textPrimary }]}
+        numberOfLines={1}
+      >
+        {item.title}
+      </Text>
+      <Text style={[localStyles.rowMetaText, { marginTop: 4 }]}>
+        {item.upName} • {formatDuration(item.duration)}
+      </Text>
+    </View>
+
+    <Pressable
+      style={[
+        localStyles.addBtn,
+        {
+          backgroundColor: isAdded ? colors.surfaceMuted : colors.accent,
+          opacity: isAdded ? 0.6 : 1,
+        },
+      ]}
+      onPress={() => !isAdded && onAdd(item)}
+      disabled={isAdded}
+    >
+      <MaterialCommunityIcons
+        name={isAdded ? "check" : "download"}
+        size={18}
+        color={isAdded ? colors.textSecondary : "#000"}
+      />
+      <Text
+        style={[
+          localStyles.addBtnText,
+          { color: isAdded ? colors.textSecondary : "#000" },
+        ]}
+      >
+        {isAdded ? "已添加" : "下载"}
+      </Text>
+    </Pressable>
+  </View>
+);
+
+// ============ MAIN SCREEN ============
+type Props = {
+  offline?: boolean;
+};
+
+type CategoryId = "dashboard" | "library" | "available";
 
 export default function DownloadScreen({ offline = false }: Props) {
   const colors = useColors();
-  const { reduceMotion } = useTheme();
-  const { width } = useWindowDimensions();
-  const isNarrow = width < 1100;
+  const { openVideo } = useGlobalPlayerActions();
+  const { settings } = useSettings();
 
-  // 延迟渲染，等待 FloatingSidebar 动画完成
-  const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    // FloatingSidebar 指示器动画大约 300ms，延迟 350ms 后再渲染内容
-    const timer = setTimeout(() => setReady(true), 350);
-    return () => clearTimeout(timer);
-  }, []);
-
-  // 状态
-  const [activeCategory, setActiveCategory] = useState<CategoryId>('downloaded');
-  const [downloadedVideos, setDownloadedVideos] = useState<DownloadedVideo[]>([]);
+  const [activeTab, setActiveTab] = useState<CategoryId>("dashboard");
+  const [downloadedVideos, setDownloadedVideos] = useState<
+    DownloadedVideoItem[]
+  >([]);
   const [downloadTasks, setDownloadTasks] = useState<DownloadTask[]>([]);
   const [availableVideos, setAvailableVideos] = useState<VideoCard[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [isSelectionMode, setIsSelectionMode] = useState(false);
+  const [diskSpace, setDiskSpace] = useState<{
+    total: number;
+    free: number;
+  } | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedZoneTid, setSelectedZoneTid] = useState(-1); // -1 表示"全部"
 
-  // 内容区域切换动画
-  const contentOpacity = useSharedValue(1);
-  const contentTranslateX = useSharedValue(0);
+  // 过滤后的下载库视频
+  const filteredCompletedTasks = useMemo(() => {
+    let tasks = [...downloadedVideos];
+
+    // 搜索过滤
+    if (searchQuery.trim().length > 0) {
+      const query = searchQuery.toLowerCase();
+      tasks = tasks.filter(
+        (v) =>
+          v.title.toLowerCase().includes(query) ||
+          (v.upName && v.upName.toLowerCase().includes(query)),
+      );
+    }
+
+    // 分区过滤
+    if (selectedZoneTid !== -1) {
+      tasks = tasks.filter((v) => {
+        const tid = v.tid ?? 0;
+        const hasValidTname = v.tname && v.tname.length > 0;
+
+        // 判断是否为未分类视频
+        let isNoZone = false;
+        if (!hasValidTname && tid <= 0) {
+          isNoZone = true;
+        } else if (tid > 0) {
+          const mainZone = MAIN_ZONES.find((z) => z.tid === tid);
+          const info = !mainZone ? getZoneInfo(tid) : null;
+          if (!mainZone && !info?.main) {
+            isNoZone = true;
+          }
+        }
+
+        // 如果选中的是"其他"分区（tid=0），只显示未分类视频
+        if (selectedZoneTid === 0) {
+          return isNoZone;
+        }
+
+        // 如果是未分类视频，不匹配任何正常分区
+        if (isNoZone) {
+          return false;
+        }
+
+        // 正常分区匹配
+        if (tid === selectedZoneTid) return true;
+        const info = getZoneInfo(tid);
+        return info?.main.tid === selectedZoneTid;
+      });
+    }
+
+    return tasks;
+  }, [downloadedVideos, searchQuery, selectedZoneTid]);
+
+  // 获取有下载内容的分区列表
+  const availableZones = useMemo(() => {
+    const zones = new Map<number, string>(); // tid -> name
+    let hasNoZone = false; // 是否有未分类视频
+
+    for (const v of downloadedVideos) {
+      const tid = v.tid ?? 0;
+      const hasValidTname = v.tname && v.tname.length > 0;
+
+      // 判断是否为未分类：没有有效tid和tname，或者tid无法映射到已知分区
+      let isNoZone = false;
+
+      if (!hasValidTname && tid <= 0) {
+        // 完全没有分区信息
+        isNoZone = true;
+      } else if (tid > 0) {
+        // 有tid，检查是否能映射到已知分区
+        const mainZone = MAIN_ZONES.find((z) => z.tid === tid);
+        const info = !mainZone ? getZoneInfo(tid) : null;
+
+        if (!mainZone && !info?.main) {
+          // tid存在但无法映射，归类为"其他"
+          isNoZone = true;
+        }
+      }
+
+      if (isNoZone) {
+        hasNoZone = true;
+        continue;
+      }
+
+      // 如果不是未分类，添加到对应的分区
+      if (tid > 0) {
+        const mainZone = MAIN_ZONES.find((z) => z.tid === tid);
+        if (mainZone) {
+          zones.set(mainZone.tid, mainZone.name);
+        } else {
+          const info = getZoneInfo(tid);
+          if (info?.main) {
+            zones.set(info.main.tid, info.main.name);
+          }
+        }
+      }
+      // 备用：使用 tname 匹配
+      else if (hasValidTname) {
+        const mainZone = MAIN_ZONES.find(
+          (z) => z.name === v.tname || z.code === v.tname,
+        );
+        if (mainZone) {
+          zones.set(mainZone.tid, mainZone.name);
+        }
+      }
+    }
+
+    // 返回按 tid 排序的数组
+    const result = Array.from(zones.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([tid, name]) => ({ tid, name }));
+
+    // 如果有未分类视频，添加"其他"选项（使用 0 作为特殊 tid）
+    if (hasNoZone) {
+      result.push({ tid: 0, name: "其他" });
+    }
+
+    return result;
+  }, [downloadedVideos]);
+
+  // 下载库总大小
+  const totalLibrarySize = useMemo(() => {
+    return filteredCompletedTasks.reduce((sum, v) => sum + (v.bytes || 0), 0);
+  }, [filteredCompletedTasks]);
+
+  // 清理缓存
+  const handleClearCache = useCallback(async () => {
+    Alert.alert("清理缓存", "确定要删除所有已下载视频吗？此操作不可恢复。", [
+      { text: "取消", style: "cancel" },
+      {
+        text: "删除全部",
+        style: "destructive",
+        onPress: async () => {
+          for (const v of downloadedVideos) {
+            await removeDownloadedItem(v.bvid);
+          }
+        },
+      },
+    ]);
+  }, [downloadedVideos]);
 
   // 加载数据
   const loadData = useCallback(async () => {
-    setDownloadedVideos(generateMockDownloadedVideos());
-    setDownloadTasks(generateMockDownloadTasks());
+    let downloaded = [] as DownloadedVideoItem[];
+    let tasks = [] as DownloadTask[];
+
+    try {
+      const st = await getDownloadsState();
+      downloaded = st.downloaded || [];
+      tasks = st.tasks || [];
+      setDownloadedVideos(downloaded);
+      setDownloadTasks(tasks);
+      console.debug?.("[DownloadScreen] loadData tasks", tasks.length);
+    } catch {
+      setDownloadedVideos([]);
+      setDownloadTasks([]);
+    }
 
     if (!offline) {
-      setLoading(true);
       try {
-        const videos = await fetchPopularVideos(1, 12);
+        const videos = await fetchPopularVideos(1, 20);
         setAvailableVideos(videos);
       } catch (e) {
-        // 忽略错误
-      } finally {
-        setLoading(false);
+        console.warn("[DownloadScreen] load available videos failed:", e);
       }
+    }
+
+    // 获取磁盘空间信息（仅 Android）
+    try {
+      const freeSpace = await RNFS.getFSInfo();
+      const totalSpace = freeSpace.totalSpace || 0;
+      const freeSpaceBytes = freeSpace.freeSpace || 0;
+
+      if (totalSpace > 0) {
+        setDiskSpace({
+          total: totalSpace,
+          free: freeSpaceBytes,
+        });
+      } else {
+        const estimatedTotal = 32 * 1024 * 1024 * 1024; // 假设 32GB
+        const usedBytes = downloaded.reduce(
+          (acc, v) => acc + (v.bytes || 0),
+          0,
+        );
+        setDiskSpace({
+          total: estimatedTotal,
+          free: estimatedTotal - usedBytes,
+        });
+      }
+    } catch (e) {
+      console.warn("[DownloadScreen] get disk space failed:", e);
+      const estimatedTotal = 32 * 1024 * 1024 * 1024;
+      const usedBytes = downloaded.reduce((acc, v) => acc + (v.bytes || 0), 0);
+      setDiskSpace({
+        total: estimatedTotal,
+        free: estimatedTotal - usedBytes,
+      });
     }
   }, [offline]);
 
   useEffect(() => {
     loadData();
+    const sub = DeviceEventEmitter.addListener(
+      DOWNLOADS_CHANGED_EVENT,
+      (next: any) => {
+        setDownloadedVideos(
+          Array.isArray(next?.downloaded) ? next.downloaded : [],
+        );
+        setDownloadTasks(Array.isArray(next?.tasks) ? next.tasks : []);
+      },
+    );
+    return () => sub.remove();
   }, [loadData]);
 
-  // 分类数据
-  const categories = useMemo<Category[]>(() => {
-    const cats: Category[] = [
-      {
-        id: 'downloaded',
-        title: '已下载',
-        icon: 'folder-download',
-        count: downloadedVideos.length,
-      },
-      {
-        id: 'downloading',
-        title: '下载中',
-        icon: 'download',
-        count: downloadTasks.filter(t => t.status !== 'completed').length,
-      },
-    ];
+  // 高对比度颜色池 - 精心挑选的易分辨颜色
+  const DISTINCT_COLORS = [
+    "#FF6B6B", // 红色
+    "#4ECDC4", // 青色
+    "#FFD93D", // 黄色
+    "#A855F7", // 紫色
+    "#FF8C42", // 橙色
+    "#6BCF7F", // 绿色
+    "#4E9CFF", // 蓝色
+    "#FF6B9D", // 粉红
+    "#F59E0B", // 琥珀色
+    "#84CC16", // 青柠绿
+    "#EC4899", // 玫瑰红
+    "#8B5CF6", // 紫罗兰
+    "#14B8A6", // 青绿色
+    "#F97316", // 橙红色
+    "#10B981", // 翠绿色
+    "#3B82F6", // 天蓝色
+    "#EF4444", // 鲜红色
+    "#22D3EE", // 青蓝色
+    "#FBBF24", // 金黄色
+    "#A78BFA", // 淡紫色
+    "#34D399", // 薄荷绿
+    "#FB923C", // 浅橙色
+    "#60A5FA", // 浅蓝色
+    "#F472B6", // 粉色
+  ];
 
-    if (!offline) {
-      cats.push({
-        id: 'available',
-        title: '添加下载',
-        icon: 'plus-circle-outline',
-        count: availableVideos.length,
+  // 为分区分配颜色的缓存
+  const zoneColorCache = useRef<Map<number, string>>(new Map());
+
+  // 专区颜色映射 - 确保每个分区都有唯一且易分辨的颜色
+  const getTidColor = useCallback((tid: number): string => {
+    // "其他"分区固定为灰色
+    if (tid === 0) {
+      return "#888888";
+    }
+
+    // 检查缓存
+    if (zoneColorCache.current.has(tid)) {
+      return zoneColorCache.current.get(tid)!;
+    }
+
+    // 获取已使用的颜色
+    const usedColors = new Set(Array.from(zoneColorCache.current.values()));
+
+    // 从颜色池中找到第一个未使用的颜色
+    let color = DISTINCT_COLORS.find((c) => !usedColors.has(c));
+
+    // 如果颜色池用完了，使用基于 tid 的哈希生成颜色
+    if (!color) {
+      const hue = (tid * 137.508) % 360; // 黄金角度分布
+      const saturation = 65 + (tid % 20); // 65-85%
+      const lightness = 55 + (tid % 15); // 55-70%
+      color = `hsl(${hue}, ${saturation}%, ${lightness}%)`;
+    }
+
+    // 缓存颜色
+    zoneColorCache.current.set(tid, color);
+    return color;
+  }, []);
+
+  // 按专区分组的统计数据（只统计已下载部分）- 按视频数量占比
+  const statsByTid = useMemo(() => {
+    const result: Record<
+      string,
+      { count: number; label: string; color: string }
+    > = {};
+
+    // 已下载视频按专区统计
+    for (const v of downloadedVideos) {
+      const tid = v.tid ?? 0;
+      const hasValidTname = v.tname && v.tname.length > 0;
+      let mainTid: number;
+      let mainZoneName: string;
+
+      // 判断是否为未分类并获取主分区信息
+      if (!hasValidTname && tid <= 0) {
+        // 完全没有分区信息
+        mainTid = 0;
+        mainZoneName = "其他";
+      } else if (tid > 0) {
+        // 有tid，尝试获取主分区
+        const mainZone = MAIN_ZONES.find((z) => z.tid === tid);
+        if (mainZone) {
+          // 是主分区
+          mainTid = mainZone.tid;
+          mainZoneName = mainZone.name;
+        } else {
+          // 可能是子分区，查找映射
+          const info = getZoneInfo(tid);
+          if (info?.main) {
+            mainTid = info.main.tid;
+            mainZoneName = info.main.name;
+          } else {
+            // 无法映射，归类为"其他"
+            mainTid = 0;
+            mainZoneName = "其他";
+          }
+        }
+      } else {
+        // tid <= 0 但有 tname，尝试通过 tname 匹配
+        const mainZone = MAIN_ZONES.find(
+          (z) => z.name === v.tname || z.code === v.tname,
+        );
+        if (mainZone) {
+          mainTid = mainZone.tid;
+          mainZoneName = mainZone.name;
+        } else {
+          mainTid = 0;
+          mainZoneName = "其他";
+        }
+      }
+
+      const key = String(mainTid);
+
+      if (!result[key]) {
+        result[key] = {
+          count: 0,
+          label: mainZoneName,
+          color: getTidColor(mainTid),
+        };
+      }
+      result[key].count += 1;
+    }
+
+    return result;
+  }, [downloadedVideos, downloadTasks, getTidColor]);
+
+  // 预分配空间统计
+  const preallocatedBytes = useMemo(() => {
+    let bytes = 0;
+    for (const t of downloadTasks) {
+      if (
+        t.status === "downloading" &&
+        typeof t.preallocatedBytes === "number"
+      ) {
+        const downloaded =
+          typeof t.totalBytes === "number"
+            ? (t.totalBytes *
+                (typeof t.progress === "number" ? t.progress : 0)) /
+              100
+            : 0;
+        const remaining = t.preallocatedBytes - downloaded;
+        if (remaining > 0) {
+          bytes += remaining;
+        }
+      }
+    }
+    return bytes;
+  }, [downloadTasks]);
+
+  // 磁盘统计（总空间、已用、可用，包含预分配空间）
+  const diskStats = useMemo(() => {
+    let usedBytes = 0;
+
+    // 已下载视频
+    for (const v of downloadedVideos) {
+      usedBytes += v.bytes || 0;
+    }
+
+    // 下载中任务已下载部分
+    for (const t of downloadTasks) {
+      if (t.status === "downloading" && typeof t.totalBytes === "number") {
+        const downloaded =
+          (t.totalBytes * (typeof t.progress === "number" ? t.progress : 0)) /
+          100;
+        usedBytes += downloaded;
+      }
+    }
+
+    const totalSpace = diskSpace?.total;
+    const freeSpace =
+      diskSpace?.free ??
+      (totalSpace ? totalSpace - usedBytes - preallocatedBytes : null);
+
+    return {
+      usedSpace: usedBytes,
+      preallocatedSpace: preallocatedBytes,
+      totalSpace:
+        totalSpace ??
+        Math.max(usedBytes + preallocatedBytes + (freeSpace ?? 0), 1),
+      freeSpace: freeSpace ?? 0,
+    };
+  }, [downloadedVideos, downloadTasks, diskSpace, preallocatedBytes]);
+
+  // 饼图/方格分布 - 显示专区视频数量占比
+  const donutSegments = useMemo(() => {
+    const entries = Object.entries(statsByTid).filter(([, v]) => v.count > 0);
+    const total = entries.reduce((sum, [, v]) => sum + v.count, 0);
+    if (total <= 0) return [];
+
+    const segments: { percent: number; color: string; label: string }[] = [];
+
+    for (const [, v] of entries) {
+      segments.push({
+        percent: v.count / total,
+        color: v.color,
+        label: v.label,
       });
     }
 
-    return cats;
-  }, [downloadedVideos.length, downloadTasks, availableVideos.length, offline]);
+    return segments.sort((a, b) => b.percent - a.percent); // 按占比排序
+  }, [statsByTid]);
 
-  const activeTasksCount = useMemo(() => {
-    return downloadTasks.filter(t => t.status === 'downloading').length;
-  }, [downloadTasks]);
-
-  // 切换分类时的动画
-  const handleCategoryChange = useCallback((newCategory: CategoryId) => {
-    if (newCategory === activeCategory) return;
-
-    if (reduceMotion) {
-      setActiveCategory(newCategory);
-      return;
-    }
-
-    // 先淡出并滑动
-    contentOpacity.value = withTiming(0, { duration: 150 });
-    contentTranslateX.value = withTiming(-20, { duration: 150 }, () => {
-      runOnJS(setActiveCategory)(newCategory);
-      // 重置位置并淡入
-      contentTranslateX.value = 20;
-      contentOpacity.value = withTiming(1, { duration: 200 });
-      contentTranslateX.value = withTiming(0, { duration: 200 });
+  const squares: string[] = useMemo(() => {
+    const arr: string[] = [];
+    donutSegments.forEach((seg) => {
+      const count = Math.max(1, Math.round(seg.percent * 100));
+      for (let i = 0; i < count; i++) arr.push(seg.color);
     });
-  }, [activeCategory, reduceMotion]);
+    // 保证 100 格，剩余用背景色填充
+    while (arr.length < 100) arr.push("#222");
+    return arr.slice(0, 100);
+  }, [donutSegments]);
 
-  // 内容区域动画样式
-  const contentAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: contentOpacity.value,
-    transform: [{ translateX: contentTranslateX.value }],
-  }));
+  const activeTasks = downloadTasks.filter((t) => t.status !== "completed");
+  const completedTasks = downloadedVideos;
 
-  // 切换任务状态
-  const toggleTaskStatus = useCallback((taskId: string) => {
-    setDownloadTasks(prev => prev.map(task => {
-      if (task.id !== taskId) return task;
-      if (task.status === 'downloading') {
-        return { ...task, status: 'paused' as DownloadStatus };
-      } else if (task.status === 'paused' || task.status === 'waiting') {
-        return { ...task, status: 'downloading' as DownloadStatus };
+  // 轮询高亮索引
+  const [activeZoneIndex, setActiveZoneIndex] = useState(0);
+
+  useEffect(() => {
+    if (donutSegments.length <= 0) return;
+    const timer = setInterval(() => {
+      setActiveZoneIndex((prev) => (prev + 1) % donutSegments.length);
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [donutSegments.length]);
+
+  // 操作函数
+  const handlePause = useCallback(async (taskId: string) => {
+    await pauseDownload(taskId);
+  }, []);
+
+  const handleResume = useCallback(async (taskId: string) => {
+    await resumeDownload(taskId);
+  }, []);
+
+  const handleRemoveTask = useCallback(async (taskId: string) => {
+    Alert.alert("确认删除", "确定要删除此下载任务吗？", [
+      { text: "取消", style: "cancel" },
+      {
+        text: "删除",
+        style: "destructive",
+        onPress: async () => {
+          await removeDownloadTask(taskId);
+        },
+      },
+    ]);
+  }, []);
+
+  const handlePlayVideo = useCallback(
+    (item: DownloadedVideoItem) => {
+      openVideo(downloadedToVideoCard(item));
+    },
+    [openVideo],
+  );
+
+  const handleDeleteDownloaded = useCallback(async (bvid: string) => {
+    Alert.alert("确认删除", "确定要删除此已下载的视频吗？", [
+      { text: "取消", style: "cancel" },
+      {
+        text: "删除",
+        style: "destructive",
+        onPress: async () => {
+          await removeDownloadedItem(bvid);
+        },
+      },
+    ]);
+  }, []);
+
+  const handleAddToDownload = useCallback(
+    async (video: VideoCard) => {
+      if (offline) return;
+      try {
+        const audioId = settings.audioQuality || 30280;
+        await enqueueDownload(video, { qn: 80, audioId });
+        setActiveTab("dashboard");
+      } catch (e: any) {
+        if (e.message?.includes("空间不足")) {
+          Alert.alert("无法下载", e.message);
+        } else {
+          Alert.alert("下载失败", e.message || "添加下载任务失败");
+        }
       }
-      return task;
-    }));
-  }, []);
+    },
+    [offline, settings.audioQuality],
+  );
 
-  // 取消/删除任务
-  const removeTask = useCallback((taskId: string) => {
-    setDownloadTasks(prev => prev.filter(t => t.id !== taskId));
-  }, []);
-
-  // 删除已下载视频
-  const removeDownloaded = useCallback((videoId: string) => {
-    setDownloadedVideos(prev => prev.filter(v => v.id !== videoId));
-  }, []);
-
-  // 添加到下载队列
-  const addToDownload = useCallback((video: VideoCard) => {
-    const newTask: DownloadTask = {
-      id: `t_${Date.now()}`,
-      bvid: video.bvid,
-      title: video.title,
-      cover: video.cover,
-      upName: video.upName,
-      duration: video.duration,
-      fileSize: Math.floor(Math.random() * 500000000) + 100000000,
-      downloadedSize: 0,
-      progress: 0,
-      status: 'waiting',
-      quality: '1080P',
-      createdAt: Date.now(),
-    };
-    setDownloadTasks(prev => [...prev, newTask]);
-    handleCategoryChange('downloading');
-  }, [handleCategoryChange]);
-
-  // 渲染已下载视频项
-  const renderDownloadedItem = useCallback(({ item, index }: { item: DownloadedVideo; index: number }) => {
-    return (
-      <AnimatedListItem index={index}>
-        <Pressable
-          style={[styles.videoItem, { backgroundColor: colors.surface, borderColor: colors.borderSoft }]}
-          onPress={() => {/* 播放视频 */}}
-          onLongPress={() => setIsSelectionMode(true)}
-        >
-          <View style={styles.thumbContainer}>
-            <SmartImage uri={item.cover} variant="cover" style={styles.thumbnail} />
-            <View style={styles.durationBadge}>
-              <Text style={styles.durationText}>{formatDuration(item.duration)}</Text>
-            </View>
-            {item.playProgress !== undefined && item.playProgress < 100 && (
-              <View style={styles.progressBarBg}>
-                <View style={[styles.progressBarFill, { width: `${item.playProgress}%`, backgroundColor: '#FB7299' }]} />
-              </View>
-            )}
-            {item.playProgress === 100 && (
-              <View style={[styles.completedBadge, { backgroundColor: 'rgba(52, 199, 89, 0.9)' }]}>
-                <MaterialCommunityIcons name="check" size={12} color="#fff" />
-                <Text style={styles.completedText}>已看完</Text>
-              </View>
-            )}
-          </View>
-          <View style={styles.videoInfo}>
-            <Text style={[styles.videoTitle, { color: colors.textPrimary }]} numberOfLines={2}>
-              {item.title}
-            </Text>
-            <View style={styles.videoMeta}>
-              <Text style={[styles.videoMetaText, { color: colors.textSecondary }]}>{item.upName}</Text>
-              <Text style={[styles.videoMetaDot, { color: colors.textSecondary }]}>•</Text>
-              <Text style={[styles.videoMetaText, { color: colors.textSecondary }]}>{item.quality}</Text>
-            </View>
-            <View style={styles.videoStats}>
-              <MaterialCommunityIcons name="harddisk" size={14} color={colors.textSecondary} />
-              <Text style={[styles.statText, { color: colors.textSecondary }]}>{formatFileSize(item.fileSize)}</Text>
-              <Text style={[styles.videoMetaDot, { color: colors.textSecondary }]}>•</Text>
-              <Text style={[styles.statText, { color: colors.textSecondary }]}>{formatTimeAgo(item.downloadedAt)}</Text>
-            </View>
-          </View>
-          <View style={styles.actionButtons}>
-            <AnimatedButton
-              style={[styles.actionBtn, { backgroundColor: colors.accentSoft }]}
-              onPress={() => {/* 播放 */}}
-            >
-              <MaterialCommunityIcons name="play" size={20} color={colors.accent} />
-            </AnimatedButton>
-            <AnimatedButton
-              style={[styles.actionBtn, { backgroundColor: colors.surfaceMuted }]}
-              onPress={() => removeDownloaded(item.id)}
-            >
-              <MaterialCommunityIcons name="delete-outline" size={20} color={colors.textSecondary} />
-            </AnimatedButton>
-          </View>
-        </Pressable>
-      </AnimatedListItem>
-    );
-  }, [colors, removeDownloaded]);
-
-  // 渲染下载任务项
-  const renderTaskItem = useCallback(({ item, index }: { item: DownloadTask; index: number }) => {
-    const statusInfo = getStatusInfo(item.status, colors);
-    const isDownloading = item.status === 'downloading';
-
-    return (
-      <AnimatedListItem index={index}>
-        <View style={[styles.taskItem, { backgroundColor: colors.surface, borderColor: colors.borderSoft }]}>
-          <View style={styles.thumbContainer}>
-            <SmartImage uri={item.cover} variant="cover" style={styles.thumbnail} />
-            <View style={styles.durationBadge}>
-              <Text style={styles.durationText}>{formatDuration(item.duration)}</Text>
-            </View>
-          </View>
-          <View style={styles.taskInfo}>
-            <Text style={[styles.videoTitle, { color: colors.textPrimary }]} numberOfLines={2}>
-              {item.title}
-            </Text>
-            <View style={styles.videoMeta}>
-              <Text style={[styles.videoMetaText, { color: colors.textSecondary }]}>{item.upName}</Text>
-              <Text style={[styles.videoMetaDot, { color: colors.textSecondary }]}>•</Text>
-              <Text style={[styles.videoMetaText, { color: colors.textSecondary }]}>{item.quality}</Text>
-            </View>
-            <View style={styles.progressRow}>
-              <AnimatedProgressBar
-                progress={item.progress}
-                isActive={isDownloading}
-                color={isDownloading ? colors.accent : colors.textSecondary}
-                backgroundColor={colors.surfaceMuted}
-              />
-              <Text style={[styles.progressText, { color: statusInfo.color }]}>
-                {item.progress}%
-              </Text>
-            </View>
-            <View style={styles.taskStats}>
-              <View style={[styles.statusBadge, { backgroundColor: `${statusInfo.color}20` }]}>
-                <Text style={[styles.statusText, { color: statusInfo.color }]}>{statusInfo.text}</Text>
-              </View>
-              <Text style={[styles.sizeText, { color: colors.textSecondary }]}>
-                {formatFileSize(item.downloadedSize)} / {formatFileSize(item.fileSize)}
-              </Text>
-            </View>
-          </View>
-          <View style={styles.taskActions}>
-            <AnimatedButton
-              style={[styles.actionBtn, { backgroundColor: colors.accentSoft }]}
-              onPress={() => toggleTaskStatus(item.id)}
-            >
-              <MaterialCommunityIcons
-                name={isDownloading ? 'pause' : 'play'}
-                size={20}
-                color={colors.accent}
-              />
-            </AnimatedButton>
-            <AnimatedButton
-              style={[styles.actionBtn, { backgroundColor: colors.surfaceMuted }]}
-              onPress={() => removeTask(item.id)}
-            >
-              <MaterialCommunityIcons name="close" size={20} color={colors.textSecondary} />
-            </AnimatedButton>
-          </View>
-        </View>
-      </AnimatedListItem>
-    );
-  }, [colors, toggleTaskStatus, removeTask]);
-
-  // 渲染可下载视频项
-  const renderAvailableItem = useCallback(({ item, index }: { item: VideoCard; index: number }) => {
-    const isQueued = downloadTasks.some(t => t.bvid === item.bvid);
-
-    return (
-      <AnimatedListItem index={index}>
-        <View style={[styles.videoItem, { backgroundColor: colors.surface, borderColor: colors.borderSoft }]}>
-          <View style={styles.thumbContainer}>
-            <SmartImage uri={item.cover} variant="cover" style={styles.thumbnail} />
-            <View style={styles.durationBadge}>
-              <Text style={styles.durationText}>{formatDuration(item.duration)}</Text>
-            </View>
-          </View>
-          <View style={styles.videoInfo}>
-            <Text style={[styles.videoTitle, { color: colors.textPrimary }]} numberOfLines={2}>
-              {item.title}
-            </Text>
-            <View style={styles.videoMeta}>
-              <Text style={[styles.videoMetaText, { color: colors.textSecondary }]}>{item.upName}</Text>
-            </View>
-          </View>
-          <View style={styles.actionButtons}>
-            <AnimatedButton
-              style={[
-                styles.downloadBtn,
-                {
-                  backgroundColor: isQueued ? colors.surfaceMuted : colors.accent,
-                  opacity: isQueued ? 0.6 : 1,
-                }
-              ]}
-              onPress={() => !isQueued && addToDownload(item)}
-              disabled={isQueued}
-            >
-              <MaterialCommunityIcons
-                name={isQueued ? 'check' : 'download'}
-                size={18}
-                color={isQueued ? colors.textSecondary : '#000'}
-              />
-              <Text style={[styles.downloadBtnText, { color: isQueued ? colors.textSecondary : '#000' }]}>
-                {isQueued ? '已添加' : '下载'}
-              </Text>
-            </AnimatedButton>
-          </View>
-        </View>
-      </AnimatedListItem>
-    );
-  }, [colors, downloadTasks, addToDownload]);
-
-  // 渲染空状态
-  const renderEmptyState = useCallback(() => {
-    const emptyConfig = {
-      downloaded: {
-        icon: 'folder-download-outline',
-        title: '暂无已下载内容',
-        subtitle: offline ? '离线模式下仅显示本地已下载视频' : '下载的视频会显示在这里',
-      },
-      downloading: {
-        icon: 'download-outline',
-        title: '没有进行中的下载',
-        subtitle: '从"添加下载"中选择视频开始下载',
-      },
-      available: {
-        icon: 'cloud-off-outline',
-        title: '无法加载视频列表',
-        subtitle: '请检查网络连接后重试',
-      },
-    };
-
-    return (
-      <AnimatedEmptyState
-        config={emptyConfig[activeCategory]}
-        colors={colors}
-        offline={offline}
-        activeCategory={activeCategory}
-      />
-    );
-  }, [activeCategory, offline, colors]);
-
-  // 获取当前列表数据
-  const currentListData = useMemo(() => {
-    switch (activeCategory) {
-      case 'downloaded':
-        return downloadedVideos;
-      case 'downloading':
-        return downloadTasks;
-      case 'available':
-        return availableVideos;
-      default:
-        return [];
-    }
-  }, [activeCategory, downloadedVideos, downloadTasks, availableVideos]);
-
-  // 渲染列表项
-  const renderItem = useCallback((info: { item: any; index: number }) => {
-    switch (activeCategory) {
-      case 'downloaded':
-        return renderDownloadedItem(info as { item: DownloadedVideo; index: number });
-      case 'downloading':
-        return renderTaskItem(info as { item: DownloadTask; index: number });
-      case 'available':
-        return renderAvailableItem(info as { item: VideoCard; index: number });
-      default:
-        return null;
-    }
-  }, [activeCategory, renderDownloadedItem, renderTaskItem, renderAvailableItem]);
-
-  // 获取页面标题
-  const getPageTitle = useCallback(() => {
-    switch (activeCategory) {
-      case 'downloaded':
-        return '已下载';
-      case 'downloading':
-        return '下载管理';
-      case 'available':
-        return '添加下载';
-      default:
-        return '下载';
-    }
-  }, [activeCategory]);
-
-  // 渲染头部操作栏
-  const renderHeader = useCallback(() => {
-    if (activeCategory === 'downloading' && downloadTasks.length > 0) {
-      const activeCount = downloadTasks.filter(t => t.status === 'downloading').length;
-      const pausedCount = downloadTasks.filter(t => t.status === 'paused').length;
-
+  // 检查视频是否已在下载队列或已下载
+  const isVideoAdded = useCallback(
+    (bvid: string) => {
       return (
-        <View style={[styles.headerBar, { borderBottomColor: colors.borderSoft }]}>
-          <View style={styles.headerStats}>
-            <Text style={[styles.headerStatsText, { color: colors.textSecondary }]}>
-              {activeCount > 0 ? `${activeCount} 个下载中` : ''}
-              {activeCount > 0 && pausedCount > 0 ? '，' : ''}
-              {pausedCount > 0 ? `${pausedCount} 个已暂停` : ''}
-            </Text>
-          </View>
-          <View style={styles.headerActions}>
-            <AnimatedButton style={[styles.headerBtn, { backgroundColor: colors.surfaceMuted }]} onPress={() => {}}>
-              <MaterialCommunityIcons name="pause-circle-outline" size={18} color={colors.textPrimary} />
-              <Text style={[styles.headerBtnText, { color: colors.textPrimary }]}>全部暂停</Text>
-            </AnimatedButton>
-            <AnimatedButton style={[styles.headerBtn, { backgroundColor: colors.surfaceMuted }]} onPress={() => {}}>
-              <MaterialCommunityIcons name="delete-sweep-outline" size={18} color={colors.textPrimary} />
-              <Text style={[styles.headerBtnText, { color: colors.textPrimary }]}>清空已完成</Text>
-            </AnimatedButton>
-          </View>
-        </View>
+        downloadTasks.some((t) => t.bvid === bvid) ||
+        downloadedVideos.some((d) => d.bvid === bvid)
       );
-    }
-
-    if (activeCategory === 'downloaded' && downloadedVideos.length > 0) {
-      const totalSize = downloadedVideos.reduce((acc, v) => acc + v.fileSize, 0);
-
-      return (
-        <View style={[styles.headerBar, { borderBottomColor: colors.borderSoft }]}>
-          <View style={styles.headerStats}>
-            <Text style={[styles.headerStatsText, { color: colors.textSecondary }]}>
-              共 {downloadedVideos.length} 个视频，占用 {formatFileSize(totalSize)}
-            </Text>
-          </View>
-          <View style={styles.headerActions}>
-            <AnimatedButton style={[styles.headerBtn, { backgroundColor: colors.surfaceMuted }]} onPress={() => {}}>
-              <MaterialCommunityIcons name="sort-variant" size={18} color={colors.textPrimary} />
-              <Text style={[styles.headerBtnText, { color: colors.textPrimary }]}>排序</Text>
-            </AnimatedButton>
-            <AnimatedButton style={[styles.headerBtn, { backgroundColor: colors.surfaceMuted }]} onPress={() => {}}>
-              <MaterialCommunityIcons name="select-all" size={18} color={colors.textPrimary} />
-              <Text style={[styles.headerBtnText, { color: colors.textPrimary }]}>多选</Text>
-            </AnimatedButton>
-          </View>
-        </View>
-      );
-    }
-
-    return null;
-  }, [activeCategory, downloadTasks, downloadedVideos, colors]);
-
-  const dynamicStyles = useMemo(() => StyleSheet.create({
-    root: {
-      flex: 1,
-      flexDirection: 'row',
-      backgroundColor: colors.background,
     },
-    sidebar: {
-      width: isNarrow ? 240 : 280,
-      backgroundColor: colors.background,
-      borderRightWidth: 1,
-      borderRightColor: colors.borderSoft,
-      paddingTop: 20,
-    },
-    main: {
-      flex: 1,
-      backgroundColor: colors.background,
-    },
-    mainHeader: {
-      paddingHorizontal: 24,
-      paddingTop: 20,
-      paddingBottom: 16,
-    },
-    title: {
-      fontSize: 24,
-      fontWeight: '700',
-      color: colors.textPrimary,
-    },
-  }), [colors, isNarrow]);
+    [downloadTasks, downloadedVideos],
+  );
 
   return (
-    <View style={dynamicStyles.root}>
+    <View
+      style={[localStyles.libWrapper, { backgroundColor: colors.background }]}
+    >
       {/* 侧边栏 */}
-      <View style={dynamicStyles.sidebar}>
-        <View style={styles.sidebarHeader}>
-          <MaterialCommunityIcons name="download-circle" size={28} color={colors.accent} />
-          <Text style={[styles.sidebarTitle, { color: colors.textPrimary }]}>下载中心</Text>
-        </View>
-
-        {offline && (
-          <View style={[styles.offlineTag, { backgroundColor: colors.accentSoft }]}>
-            <MaterialCommunityIcons name="wifi-off" size={14} color={colors.accent} />
-            <Text style={[styles.offlineTagText, { color: colors.accent }]}>离线模式</Text>
-          </View>
+      <View
+        style={[
+          localStyles.subSidebar,
+          {
+            backgroundColor: colors.background,
+            borderRightColor: colors.borderSoft,
+          },
+        ]}
+      >
+        <Text
+          style={[
+            localStyles.subSidebarHeader,
+            { color: colors.textSecondary },
+          ]}
+        >
+          下载管理
+        </Text>
+        <SubSidebarItem
+          active={activeTab === "dashboard"}
+          onPress={() => setActiveTab("dashboard")}
+          icon="view-dashboard-outline"
+          label="控制台"
+          count={activeTasks.length}
+          colors={colors}
+        />
+        <SubSidebarItem
+          active={activeTab === "library"}
+          onPress={() => setActiveTab("library")}
+          icon="check-circle-outline"
+          label="下载库"
+          colors={colors}
+        />
+        {!offline && (
+          <SubSidebarItem
+            active={activeTab === "available"}
+            onPress={() => setActiveTab("available")}
+            icon="plus-circle-outline"
+            label="添加下载"
+            colors={colors}
+          />
         )}
-
-        <View style={styles.categoryList}>
-          {categories.map((cat, index) => (
-            <AnimatedCategoryItem
-              key={cat.id}
-              category={cat}
-              isActive={cat.id === activeCategory}
-              activeTasksCount={activeTasksCount}
-              onPress={() => handleCategoryChange(cat.id)}
-              colors={colors}
-              index={index}
-            />
-          ))}
-        </View>
-
-        {/* 存储空间指示器 */}
-        <View style={styles.storageSection}>
-          <Text style={[styles.storageSectionTitle, { color: colors.textSecondary }]}>存储空间</Text>
-          <View style={[styles.storageBar, { backgroundColor: colors.surfaceMuted }]}>
-            <View style={[styles.storageUsed, { backgroundColor: colors.accent }]} />
-          </View>
-          <View style={styles.storageInfo}>
-            <Text style={[styles.storageText, { color: colors.textSecondary }]}>已用 1.5 GB</Text>
-            <Text style={[styles.storageText, { color: colors.textSecondary }]}>可用 8.5 GB</Text>
-          </View>
-        </View>
+        <View style={{ marginTop: "auto", paddingBottom: 40 }} />
       </View>
 
       {/* 主内容区 */}
-      <Animated.View style={[dynamicStyles.main, contentAnimatedStyle]}>
-        <View style={dynamicStyles.mainHeader}>
-          <Text style={dynamicStyles.title}>{getPageTitle()}</Text>
-        </View>
+      <View
+        style={[
+          localStyles.libContainer,
+          { backgroundColor: colors.background },
+        ]}
+      >
+        <ScrollView
+          contentContainerStyle={[localStyles.libContent, { paddingTop: 30 }]}
+          showsVerticalScrollIndicator={false}
+        >
+          {activeTab === "dashboard" && (
+            <View>
+              <View
+                style={{
+                  flexDirection: "row",
+                  gap: 15,
+                  marginBottom: 25,
+                  alignItems: "flex-start",
+                }}
+              >
+                {/* DISK SECTION */}
+                <View
+                  style={{ width: 320, paddingVertical: 20, paddingLeft: 5 }}
+                >
+                  <View style={{ marginBottom: 18 }}>
+                    <Text
+                      style={{
+                        color: colors.textSecondary,
+                        fontSize: 10,
+                        letterSpacing: 1,
+                        marginBottom: 2,
+                        fontWeight: "bold",
+                      }}
+                    >
+                      磁盘架构
+                    </Text>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        justifyContent: "space-between",
+                        alignItems: "baseline",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: colors.textPrimary,
+                          fontSize: 24,
+                          fontWeight: "900",
+                        }}
+                      >
+                        {formatFileSize(diskStats.usedSpace)}{" "}
+                        <Text
+                          style={{ fontSize: 12, color: colors.textSecondary }}
+                        >
+                          已用
+                        </Text>
+                      </Text>
+                      <Text
+                        style={{
+                          color: colors.textSecondary,
+                          fontSize: 12,
+                          fontWeight: "bold",
+                        }}
+                      >
+                        {formatFileSize(diskStats.freeSpace)}{" "}
+                        <Text style={{ fontSize: 9, color: "#444" }}>可用</Text>
+                      </Text>
+                    </View>
+                  </View>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      marginBottom: 22,
+                    }}
+                  >
+                    {/* Donut */}
+                    <View style={{ width: 70, height: 70, marginRight: 20 }}>
+                      <Svg height="70" width="70" viewBox="0 0 70 70">
+                        <Circle
+                          cx="35"
+                          cy="35"
+                          r="28"
+                          stroke={colors.surfaceMuted}
+                          strokeWidth="6"
+                          fill="none"
+                        />
+                        {(() => {
+                          const circumference = 2 * Math.PI * 28;
+                          let offset = 0;
+                          return donutSegments.map((seg, index) => {
+                            const isActive = index === activeZoneIndex;
+                            const dashLen =
+                              seg.percent * circumference - 6 * 1.2;
+                            const rotation = offset * 360 - 90 + 4;
+                            offset += seg.percent;
+                            return (
+                              <Circle
+                                key={index}
+                                cx="35"
+                                cy="35"
+                                r="28"
+                                stroke={seg.color}
+                                strokeWidth={6}
+                                strokeDasharray={`${Math.max(1, dashLen)} ${circumference}`}
+                                strokeLinecap="round"
+                                fill="none"
+                                transform={`rotate(${rotation}, 35, 35)`}
+                                opacity={isActive ? 1 : 0.3}
+                              />
+                            );
+                          });
+                        })()}
+                      </Svg>
+                      <View
+                        style={{
+                          position: "absolute",
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          justifyContent: "center",
+                          alignItems: "center",
+                        }}
+                      >
+                        {donutSegments.length > 0 ? (
+                          <>
+                            <Text
+                              style={{
+                                color:
+                                  donutSegments[activeZoneIndex]?.color ??
+                                  colors.textPrimary,
+                                fontSize: 12,
+                                fontWeight: "900",
+                              }}
+                            >
+                              {(
+                                (donutSegments[activeZoneIndex]?.percent ?? 0) *
+                                100
+                              ).toFixed(0)}
+                              %
+                            </Text>
+                            <Text
+                              style={{
+                                color: colors.textSecondary,
+                                fontSize: 9,
+                                marginTop: 2,
+                              }}
+                              numberOfLines={1}
+                            >
+                              {donutSegments[activeZoneIndex]?.label}
+                            </Text>
+                          </>
+                        ) : (
+                          <Text
+                            style={{
+                              color: colors.textPrimary,
+                              fontSize: 12,
+                              fontWeight: "900",
+                            }}
+                          >
+                            0%
+                          </Text>
+                        )}
+                      </View>
+                    </View>
+                    {/* Grid */}
+                    <View
+                      style={{
+                        width: 200,
+                        flexDirection: "row",
+                        flexWrap: "wrap",
+                        gap: 2,
+                      }}
+                    >
+                      {squares.slice(0, 100).map((color, i) => (
+                        <View
+                          key={i}
+                          style={{
+                            width: 8,
+                            height: 8,
+                            backgroundColor: color,
+                            borderRadius: 1.5,
+                          }}
+                        />
+                      ))}
+                    </View>
+                  </View>
+                  <View
+                    style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}
+                  >
+                    {donutSegments.map((item) => (
+                      <View
+                        key={item.label}
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 4,
+                        }}
+                      >
+                        <View
+                          style={{
+                            width: 4,
+                            height: 4,
+                            borderRadius: 1,
+                            backgroundColor: item.color,
+                          }}
+                        />
+                        <Text
+                          style={{
+                            color: colors.textSecondary,
+                            fontSize: 10,
+                            fontWeight: "bold",
+                          }}
+                        >
+                          {item.label}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                </View>
 
-        {renderHeader()}
+                {/* DOWNLOAD TASKS SECTION */}
+                <View
+                  style={{ flex: 1, paddingVertical: 10, paddingRight: 20 }}
+                >
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      justifyContent: "space-between",
+                      alignItems: "flex-end",
+                      marginBottom: 15,
+                    }}
+                  >
+                    <View>
+                      <Text
+                        style={{
+                          color: colors.textSecondary,
+                          fontSize: 10,
+                          letterSpacing: 1,
+                          marginBottom: 2,
+                          fontWeight: "bold",
+                        }}
+                      >
+                        实时速率
+                      </Text>
+                      <Text
+                        style={{
+                          color: colors.textSecondary,
+                          fontSize: 12,
+                          fontWeight: "bold",
+                        }}
+                      >
+                        MB/s
+                      </Text>
+                    </View>
+                    <View
+                      style={{
+                        backgroundColor: `${colors.accent}20`,
+                        paddingHorizontal: 8,
+                        paddingVertical: 4,
+                        borderRadius: 6,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: colors.accent,
+                          fontSize: 10,
+                          fontWeight: "bold",
+                        }}
+                      >
+                        {activeTasks.length} 项下载
+                      </Text>
+                    </View>
+                  </View>
+                  <SpeedLineChart
+                    mini
+                    colors={colors}
+                    downloadTasks={downloadTasks}
+                  />
+                </View>
+              </View>
 
-        {!ready ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={colors.accent} />
-          </View>
-        ) : loading && activeCategory === 'available' ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={colors.accent} />
-            <Text style={[styles.loadingText, { color: colors.textSecondary }]}>加载中...</Text>
-          </View>
-        ) : currentListData.length === 0 ? (
-          renderEmptyState()
-        ) : (
-          <FlashList
-            data={currentListData}
-            keyExtractor={(item: any) => item.id || item.bvid}
-            renderItem={renderItem}
-            contentContainerStyle={styles.listContent}
-            showsVerticalScrollIndicator={false}
-          />
-        )}
-      </Animated.View>
+              {/* 活动下载列表 */}
+              <View style={{ marginTop: 10 }}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    marginBottom: 20,
+                    paddingHorizontal: 10,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: colors.textPrimary,
+                      fontSize: 18,
+                      fontWeight: "bold",
+                    }}
+                  >
+                    正在下载
+                  </Text>
+                  <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                    {activeTasks.length} 个任务运行中
+                  </Text>
+                </View>
+                <View style={localStyles.listLayout}>
+                  {activeTasks.map((item) => (
+                    <ActiveDownloadRow
+                      key={item.id}
+                      item={item}
+                      colors={colors}
+                      onPause={handlePause}
+                      onResume={handleResume}
+                      onRemove={handleRemoveTask}
+                    />
+                  ))}
+                  {activeTasks.length === 0 && (
+                    <View style={{ padding: 40, alignItems: "center" }}>
+                      <MaterialCommunityIcons
+                        name="download-off-outline"
+                        size={48}
+                        color={colors.surfaceMuted}
+                      />
+                      <Text
+                        style={{ color: colors.textSecondary, marginTop: 10 }}
+                      >
+                        暂无活动任务
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              </View>
+            </View>
+          )}
+
+          {activeTab === "library" && (
+            <View>
+              {/* 搜索栏 */}
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  marginBottom: 16,
+                  gap: 12,
+                }}
+              >
+                <View
+                  style={{
+                    flex: 1,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    backgroundColor: colors.surface,
+                    borderRadius: 12,
+                    paddingHorizontal: 12,
+                    height: 40,
+                  }}
+                >
+                  <MaterialCommunityIcons
+                    name="magnify"
+                    size={18}
+                    color={colors.textSecondary}
+                  />
+                  <TextInput
+                    style={{
+                      flex: 1,
+                      marginLeft: 8,
+                      color: colors.textPrimary,
+                      fontSize: 14,
+                    }}
+                    placeholder="搜索下载内容"
+                    placeholderTextColor={colors.textSecondary}
+                    value={searchQuery}
+                    onChangeText={setSearchQuery}
+                  />
+                  {searchQuery.length > 0 && (
+                    <Pressable onPress={() => setSearchQuery("")}>
+                      <MaterialCommunityIcons
+                        name="close-circle"
+                        size={16}
+                        color={colors.textSecondary}
+                      />
+                    </Pressable>
+                  )}
+                </View>
+              </View>
+
+              {/* 分区筛选 */}
+              <View
+                style={{
+                  flexDirection: "row",
+                  gap: 8,
+                  marginBottom: 20,
+                  flexWrap: "wrap",
+                }}
+              >
+                <Pressable
+                  style={[
+                    localStyles.zoneChip,
+                    selectedZoneTid === -1
+                      ? { backgroundColor: colors.accent }
+                      : { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.borderSoft },
+                  ]}
+                  onPress={() => setSelectedZoneTid(-1)}
+                >
+                  <Text
+                    style={[
+                      localStyles.zoneChipText,
+                      selectedZoneTid === -1 ? { color: "#000" } : { color: colors.textSecondary },
+                    ]}
+                  >
+                    全部
+                  </Text>
+                </Pressable>
+                {availableZones.map((zone) => (
+                  <Pressable
+                    key={zone.tid}
+                    style={[
+                      localStyles.zoneChip,
+                      selectedZoneTid === zone.tid
+                        ? { backgroundColor: getTidColor(zone.tid) }
+                        : { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.borderSoft },
+                    ]}
+                    onPress={() => setSelectedZoneTid(zone.tid)}
+                  >
+                    <Text
+                      style={[
+                        localStyles.zoneChipText,
+                        selectedZoneTid === zone.tid ? { color: zone.tid === 0 ? "#FFF" : "#000" } : { color: colors.textSecondary },
+                      ]}
+                    >
+                      {zone.name}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              {/* 存储信息 */}
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  marginBottom: 16,
+                  paddingHorizontal: 4,
+                }}
+              >
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                  共 {filteredCompletedTasks.length} 个视频 •{" "}
+                  {formatFileSize(totalLibrarySize)}
+                </Text>
+                <Pressable
+                  style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+                  onPress={handleClearCache}
+                >
+                  <MaterialCommunityIcons
+                    name="trash-can-outline"
+                    size={14}
+                    color={colors.danger || "#FF6B6B"}
+                  />
+                  <Text
+                    style={{ color: colors.danger || "#FF6B6B", fontSize: 12 }}
+                  >
+                    清理缓存
+                  </Text>
+                </Pressable>
+              </View>
+
+              {/* 视频网格 */}
+              <View style={localStyles.gridLayout}>
+                {filteredCompletedTasks.map((item) => (
+                  <CompletedGridCard
+                    key={item.bvid}
+                    item={item}
+                    colors={colors}
+                    onPress={handlePlayVideo}
+                    onDelete={handleDeleteDownloaded}
+                  />
+                ))}
+              </View>
+              {filteredCompletedTasks.length === 0 && (
+                <Text
+                  style={[
+                    localStyles.emptyText,
+                    { color: colors.textSecondary },
+                  ]}
+                >
+                  {searchQuery.length > 0 ? "未找到匹配内容" : "下载库空空如也"}
+                </Text>
+              )}
+            </View>
+          )}
+
+          {activeTab === "available" && !offline && (
+            <View>
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  marginBottom: 20,
+                  paddingHorizontal: 10,
+                }}
+              >
+                <Text
+                  style={{
+                    color: colors.textPrimary,
+                    fontSize: 18,
+                    fontWeight: "bold",
+                  }}
+                >
+                  添加下载
+                </Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                  热门推荐
+                </Text>
+              </View>
+              <View style={localStyles.listLayout}>
+                {availableVideos.map((item) => (
+                  <AvailableVideoCard
+                    key={item.bvid}
+                    item={item}
+                    colors={colors}
+                    onAdd={handleAddToDownload}
+                    isAdded={isVideoAdded(item.bvid)}
+                  />
+                ))}
+                {availableVideos.length === 0 && (
+                  <View style={{ padding: 40, alignItems: "center" }}>
+                    <MaterialCommunityIcons
+                      name="video-off-outline"
+                      size={48}
+                      color={colors.surfaceMuted}
+                    />
+                    <Text
+                      style={{ color: colors.textSecondary, marginTop: 10 }}
+                    >
+                      暂无可下载内容
+                    </Text>
+                  </View>
+                )}
+              </View>
+            </View>
+          )}
+        </ScrollView>
+      </View>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  // 侧边栏
-  sidebarHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingBottom: 20,
-    gap: 12,
-  },
-  sidebarTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  offlineTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    marginLeft: 20,
-    marginBottom: 16,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-    gap: 6,
-  },
-  offlineTagText: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  categoryList: {
-    paddingHorizontal: 12,
-  },
-  categoryItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    borderRadius: 12,
-    marginBottom: 4,
-  },
-  categoryIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  categoryInfo: {
-    flex: 1,
-  },
-  categoryTitle: {
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  categoryCount: {
-    fontSize: 12,
-    marginTop: 2,
-  },
-  badge: {
-    minWidth: 20,
-    height: 20,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 6,
-  },
-  badgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#000',
-  },
-
-  // 存储空间
-  storageSection: {
-    position: 'absolute',
-    bottom: 20,
-    left: 20,
-    right: 20,
-  },
-  storageSectionTitle: {
-    fontSize: 12,
-    fontWeight: '600',
-    marginBottom: 8,
-  },
-  storageBar: {
-    height: 6,
-    borderRadius: 3,
-    overflow: 'hidden',
-  },
-  storageUsed: {
-    height: '100%',
-    width: '35%',
-    borderRadius: 3,
-  },
-  storageInfo: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 6,
-  },
-  storageText: {
-    fontSize: 11,
-  },
-
-  // 头部操作栏
-  headerBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-  },
-  headerStats: {
-    flex: 1,
-  },
-  headerStatsText: {
-    fontSize: 13,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  headerBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-    gap: 6,
-  },
-  headerBtnText: {
-    fontSize: 13,
-    fontWeight: '500',
-  },
-
-  // 列表
-  listContent: {
-    padding: 24,
-    paddingTop: 12,
-    gap: 12,
-  },
-
-  // 视频项
-  videoItem: {
-    flexDirection: 'row',
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    gap: 16,
-  },
-  taskItem: {
-    flexDirection: 'row',
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    gap: 16,
-  },
-  thumbContainer: {
-    width: 160,
-    height: 90,
-    borderRadius: 8,
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  thumbnail: {
-    width: '100%',
-    height: '100%',
-  },
-  durationBadge: {
-    position: 'absolute',
-    right: 6,
-    bottom: 6,
-    backgroundColor: 'rgba(0,0,0,0.75)',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  durationText: {
-    color: '#fff',
-    fontSize: 11,
-    fontWeight: '500',
-  },
-  progressBarBg: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 3,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-  },
-  progressBarFill: {
-    height: '100%',
-  },
-  completedBadge: {
-    position: 'absolute',
-    left: 6,
-    top: 6,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-    gap: 4,
-  },
-  completedText: {
-    color: '#fff',
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  videoInfo: {
-    flex: 1,
-    justifyContent: 'center',
-  },
-  taskInfo: {
-    flex: 1,
-    justifyContent: 'center',
-  },
-  videoTitle: {
-    fontSize: 15,
-    fontWeight: '600',
-    lineHeight: 20,
-    marginBottom: 6,
-  },
-  videoMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  videoMetaText: {
-    fontSize: 12,
-  },
-  videoMetaDot: {
-    marginHorizontal: 6,
-    fontSize: 12,
-  },
-  videoStats: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  statText: {
-    fontSize: 12,
-  },
-
-  // 下载任务进度
-  progressRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 8,
-  },
-  taskProgressBg: {
-    flex: 1,
-    height: 6,
-    borderRadius: 3,
-    overflow: 'hidden',
-  },
-  taskProgressFill: {
-    height: '100%',
-    borderRadius: 3,
-    overflow: 'hidden',
-  },
-  shimmer: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    width: 60,
-    backgroundColor: 'rgba(255,255,255,0.4)',
-  },
-  progressText: {
-    fontSize: 12,
-    fontWeight: '600',
-    minWidth: 36,
-    textAlign: 'right',
-  },
-  taskStats: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  statusBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  statusText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  sizeText: {
-    fontSize: 12,
-  },
-
-  // 操作按钮
-  actionButtons: {
-    flexDirection: 'column',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  taskActions: {
-    flexDirection: 'column',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  actionBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  downloadBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 20,
-    gap: 6,
-  },
-  downloadBtnText: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
-
-  // 空状态
-  emptyContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 40,
-  },
-  emptyIconBox: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 20,
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    marginBottom: 8,
-  },
-  emptySubtitle: {
-    fontSize: 14,
-    textAlign: 'center',
-    lineHeight: 20,
-  },
-  offlineBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 20,
-    gap: 8,
-  },
-  offlineBannerText: {
-    fontSize: 13,
-    fontWeight: '500',
-  },
-
-  // 加载状态
-  loadingContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-  },
-  loadingText: {
-    fontSize: 14,
-  },
-});

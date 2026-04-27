@@ -1,11 +1,30 @@
-import React, { useRef, useState, useEffect } from 'react';
-import { View, Text, StyleSheet, Pressable, Animated } from 'react-native';
+import React, { useEffect, useState, useCallback } from 'react';
+import { View, Text, StyleSheet, Pressable, Alert, Share, GestureResponderEvent } from 'react-native';
+import ReAnimated, { useSharedValue, useAnimatedStyle, withSpring, withTiming, runOnJS, interpolate, withSequence } from 'react-native-reanimated';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors } from '../../theme/colors';
+import SmartImage from '../../components/SmartImage';
+import { useResponsive } from '../../utils/responsive';
+import {
+  getVideoRelation,
+  setVideoLike,
+  addVideoCoin,
+  setVideoFavorite,
+  hasFavouredVideo,
+  fetchUserRelationWithMe,
+  followUser,
+  unfollowUser,
+} from '../../api/bilibili';
+import { VideoActionRow } from './components/ActionButtons';
+import { useGlobalIsland } from '../../context/GlobalIslandContext';
+import { FolderSelector } from '../../components/GlobalIsland/FolderSelector';
 
 interface InfoBlockProps {
+  aid?: number;
+  bvid?: string;
   title: string;
   upName: string;
+  upMid?: number;
   desc: string;
   tag?: string;
   duration?: number;
@@ -14,316 +33,503 @@ interface InfoBlockProps {
   parsedDanmakuCount: number;
   showDanmaku: boolean;
   fansCount?: number;
+  upFace?: string;
+  onlineTotalText?: string;
   onPressUp?: () => void;
   onDanmakuToggle: (value: boolean) => void;
   onShowInfo: () => void;
   onShowComments: () => void;
   qualityLabel?: string;
   onPressQuality?: () => void;
+  likeCount?: number;
+  coinCount?: number;
+  favCount?: number;
 }
 
-// 社交媒体分享选项
-const SHARE_OPTIONS = [
-  { key: 'wechat', icon: 'wechat', color: '#07C160' },
-  { key: 'qq', icon: 'qqchat', color: '#12B7F5' },
-  { key: 'weibo', icon: 'sina-weibo', color: '#E6162D' },
-  { key: 'link', icon: 'link-variant', color: '#888' },
-];
+const TIMING_CONFIG = { duration: 200 };
+const ONLINE_PULSE_INTERVAL_MS = 30000;
+const ONLINE_PULSE_HOLD_MS = 8000;
+const ONLINE_PULSE_FADE_MS = 260;
 
 export const InfoBlock: React.FC<InfoBlockProps> = ({
+  aid,
+  bvid,
   title,
   upName,
+  upMid,
   desc,
-  tag,
-  duration,
   playCount,
-  danmakuCount,
-  parsedDanmakuCount,
-  showDanmaku,
   fansCount,
+  upFace,
+  onlineTotalText,
   onPressUp,
-  onDanmakuToggle,
   onShowInfo,
-  onShowComments,
-  qualityLabel,
-  onPressQuality,
+  likeCount: initialLikeCount,
+  coinCount: initialCoinCount,
+  favCount: initialFavCount,
 }) => {
+  const { moderateScale } = useResponsive();
+  const { showIsland } = useGlobalIsland();
+
+  const responsive = {
+    titleSize: moderateScale(17, 0.1),
+    subtitleSize: moderateScale(12, 0.1),
+    avatarSize: moderateScale(36, 0.1),
+    btnHeight: moderateScale(32, 0.1),
+    iconSize: moderateScale(18, 0.1),
+    paddingH: moderateScale(16, 0.1),
+    paddingV: moderateScale(10, 0.1),
+  };
+
   const [liked, setLiked] = useState(false);
   const [disliked, setDisliked] = useState(false);
   const [coined, setCoined] = useState(false);
   const [faved, setFaved] = useState(false);
-  const [shareMode, setShareMode] = useState(false);
+  const [localLikeCount, setLocalLikeCount] = useState<number>(initialLikeCount || 0);
+  const [localCoinCount, setLocalCoinCount] = useState<number>(initialCoinCount || 0);
+  const [localFavCount, setLocalFavCount] = useState<number>(initialFavCount || 0);
+  const [localFansCount, setLocalFansCount] = useState<number>(fansCount || 0);
+  const [likePending, setLikePending] = useState(false);
+  const [coinPending, setCoinPending] = useState(false);
+  const [favPending, setFavPending] = useState(false);
+  const [subscribed, setSubscribed] = useState(false);
+  const [subPending, setSubPending] = useState(false);
+  
+  // 0: play count, 1: online count
+  const activeMetric = useSharedValue(0);
 
-  const [likeCount, setLikeCount] = useState<number>(26000);
-  const [coinCount, setCoinCount] = useState<number>(18000);
+  const likeScale = useSharedValue(1);
+  const coinScale = useSharedValue(1);
+  const favScale = useSharedValue(1);
 
-  const likeScale = useRef(new Animated.Value(1)).current;
-  const coinScale = useRef(new Animated.Value(1)).current;
-  const favScale = useRef(new Animated.Value(1)).current;
-  const dislikeRotate = useRef(new Animated.Value(0)).current;
-
-  // 分享模式动画值
-  const actionButtonsOpacity = useRef(new Animated.Value(1)).current;
-  const shareOptionsOpacity = useRef(new Animated.Value(0)).current;
-  const shareButtonGlow = useRef(new Animated.Value(0)).current;
+  const bounce = useCallback((scale: { value: number }) => { 
+    'worklet'; 
+    scale.value = withSequence(
+      withTiming(0.8, { duration: 100 }),
+      withTiming(1, { duration: 100 })
+    );
+  }, []);
 
   useEffect(() => {
-    Animated.parallel([
-      Animated.timing(actionButtonsOpacity, {
-        toValue: shareMode ? 0 : 1,
-        duration: 200,
-        useNativeDriver: true,
-      }),
-      Animated.timing(shareOptionsOpacity, {
-        toValue: shareMode ? 1 : 0,
-        duration: 200,
-        useNativeDriver: true,
-      }),
-      Animated.timing(shareButtonGlow, {
-        toValue: shareMode ? 1 : 0,
-        duration: 250,
-        useNativeDriver: false,
-      }),
-    ]).start();
-  }, [shareMode]);
+    setLocalLikeCount(initialLikeCount || 0);
+  }, [initialLikeCount]);
 
-  const runBounce = (value: Animated.Value) => {
-    value.setValue(0.8);
-    Animated.spring(value, {
-      toValue: 1,
-      friction: 4,
-      useNativeDriver: true,
-    }).start();
-  };
+  useEffect(() => {
+    setLocalCoinCount(initialCoinCount || 0);
+  }, [initialCoinCount]);
 
-  const handleLikePress = () => {
-    if (disliked) setDisliked(false);
-    setLiked((prev) => {
-      const next = !prev;
-      setLikeCount((current) => {
-        if (next) return current + 1;
-        return current > 0 ? current - 1 : 0;
-      });
-      return next;
-    });
-    runBounce(likeScale);
-  };
+  useEffect(() => {
+    setLocalFavCount(initialFavCount || 0);
+  }, [initialFavCount]);
 
-  const handleDislikePress = () => {
-    if (liked) {
-      setLiked(false);
-      setLikeCount((c) => (c > 0 ? c - 1 : 0));
+  useEffect(() => {
+    setLocalFansCount(fansCount || 0);
+  }, [fansCount]);
+
+  // 轮播动画逻辑
+  useEffect(() => {
+    if (!onlineTotalText) {
+      activeMetric.value = withSpring(0);
+      return;
     }
-    setDisliked((prev) => !prev);
-    Animated.sequence([
-      Animated.timing(dislikeRotate, { toValue: 1, duration: 100, useNativeDriver: true }),
-      Animated.timing(dislikeRotate, { toValue: 0, duration: 100, useNativeDriver: true }),
-    ]).start();
-  };
 
-  const handleCoinPress = () => {
-    setCoined((prev) => {
-      const next = !prev;
-      setCoinCount((current) => {
-        if (next) return current + 1;
-        return current > 0 ? current - 1 : 0;
+    let cancelled = false;
+    let backTimeout: ReturnType<typeof setTimeout> | null = null;
+
+    const tick = () => {
+      if (cancelled) return;
+      
+      // 切换到在线人数 - No bounce
+      activeMetric.value = withTiming(1, { duration: 300 });
+      
+      // 保持一段时间后切回播放量
+      backTimeout = setTimeout(() => {
+        if (cancelled) return;
+        activeMetric.value = withTiming(0, { duration: 300 });
+      }, ONLINE_PULSE_HOLD_MS);
+    };
+
+    // 初始启动
+    const startTimeout = setTimeout(tick, 2000); // 稍微延迟一点开始，不要一进来就跳
+    const interval = setInterval(tick, ONLINE_PULSE_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(startTimeout);
+      clearInterval(interval);
+      if (backTimeout) clearTimeout(backTimeout);
+    };
+  }, [onlineTotalText, activeMetric]);
+
+  const playCountText = `${formatCount(playCount)} 次观看`;
+  const onlineCountText = onlineTotalText ? `在看 ${onlineTotalText}` : '';
+
+  // Animate metric container width between playCount and onlineCount to avoid blank gaps
+  const playMetricWidth = useSharedValue(0);
+  const onlineMetricWidth = useSharedValue(0);
+  const onlineIconSize = Math.round(responsive.subtitleSize);
+  const onlineIconGap = 4;
+  const metricPadding = 6;
+  const fallbackCharWidth = responsive.subtitleSize * 0.62;
+  const fallbackPlayWidth = Math.max(60, playCountText.length * fallbackCharWidth + metricPadding);
+  const fallbackOnlineWidth = onlineCountText
+    ? Math.max(60, onlineCountText.length * fallbackCharWidth + onlineIconGap + onlineIconSize + metricPadding)
+    : fallbackPlayWidth;
+
+  const metricContainerStyle = useAnimatedStyle(() => {
+    const w0 = playMetricWidth.value || fallbackPlayWidth;
+    const w1 = onlineMetricWidth.value || fallbackOnlineWidth;
+    const w = interpolate(activeMetric.value, [0, 1], [w0, w1]);
+    // Clamp to avoid layout breaking (e.g. if measurement fails and returns an extreme width)
+    const clamped = Math.min(420, Math.max(1, w));
+    return { width: clamped };
+  });
+  
+  const playCountStyle = useAnimatedStyle(() => {
+    return {
+      opacity: interpolate(activeMetric.value, [0, 0.5, 1], [1, 0, 0]),
+      transform: [{ translateY: interpolate(activeMetric.value, [0, 1], [0, -15]) }],
+    };
+  });
+
+  const onlineCountStyle = useAnimatedStyle(() => {
+    return {
+      opacity: interpolate(activeMetric.value, [0, 0.5, 1], [0, 0, 1]),
+      transform: [{ translateY: interpolate(activeMetric.value, [0, 1], [15, 0]) }],
+    };
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!aid) {
+      setLiked(false);
+      setCoined(false);
+      setFaved(false);
+      return;
+    }
+
+    (async () => {
+      try {
+        const rel = await getVideoRelation(aid);
+        if (cancelled) return;
+
+        let isFav = rel.fav;
+        if (!isFav) {
+          try {
+            isFav = await hasFavouredVideo(aid);
+          } catch (err) {
+            // Ignore error
+          }
+        }
+
+        if (cancelled) return;
+        setLiked(rel.like);
+        setCoined(rel.coin > 0);
+        setFaved(isFav);
+      } catch (e) {
+        if (!cancelled) console.warn('[InfoBlock] fetch action status failed:', e);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [aid]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!upMid) {
+      setSubscribed(false);
+      return;
+    }
+
+    (async () => {
+      try {
+        const rel = await fetchUserRelationWithMe(upMid);
+        if (cancelled) return;
+        setSubscribed(!!rel?.isFollowing);
+      } catch (e) {
+        if (!cancelled) console.warn('[InfoBlock] fetch subscribe status failed:', e);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [upMid]);
+
+  const handleSubscribePress = useCallback(async (e?: GestureResponderEvent) => {
+    e?.stopPropagation?.();
+    if (!upMid || subPending) return;
+
+    const next = !subscribed;
+
+    const doToggle = async () => {
+      setSubPending(true);
+      // optimistic UI
+      setSubscribed(next);
+      setLocalFansCount((prev) => Math.max(0, (Number(prev) || 0) + (next ? 1 : -1)));
+
+      try {
+        if (next) {
+          await followUser(upMid);
+          showIsland({ type: 'success', title: '关注成功', icon: 'account-plus' });
+        } else {
+          await unfollowUser(upMid);
+          showIsland({ type: 'info', title: '已取消关注', icon: 'account-remove' });
+        }
+      } catch (err: any) {
+        // rollback
+        setSubscribed(!next);
+        setLocalFansCount((prev) => Math.max(0, (Number(prev) || 0) + (next ? -1 : 1)));
+        const msg = String(err?.message || err || (next ? '关注失败' : '取消关注失败'));
+        if (msg.includes('需要登录')) {
+          Alert.alert('需要登录', '关注/取消关注需要先登录账号。');
+          return;
+        }
+        Alert.alert('操作失败', msg);
+      } finally {
+        setSubPending(false);
+      }
+    };
+
+    if (!next) {
+      Alert.alert('取消关注', '确定要取消关注该 UP 吗？', [
+        { text: '点错了', style: 'cancel' },
+        { text: '取消关注', style: 'destructive', onPress: doToggle },
+      ]);
+      return;
+    }
+
+    doToggle();
+  }, [showIsland, subscribed, subPending, upMid]);
+
+  const handleLikePress = useCallback(async () => {
+    if (!aid || likePending) return;
+    if (disliked) setDisliked(false);
+
+    const prevLiked = liked;
+    const nextLiked = !prevLiked;
+    const prevCount = localLikeCount;
+    const nextCount = nextLiked ? prevCount + 1 : Math.max(0, prevCount - 1);
+
+    setLiked(nextLiked);
+    setLocalLikeCount(nextCount);
+    bounce(likeScale);
+    setLikePending(true);
+
+    try {
+      await setVideoLike({ aid, like: nextLiked ? 1 : 2, bvid });
+      if (nextLiked) {
+        showIsland({ type: 'success', title: '点赞成功', icon: 'thumb-up' });
+      }
+    } catch (e: any) {
+      setLiked(prevLiked);
+      setLocalLikeCount(prevCount);
+      Alert.alert('操作失败', e?.message || '点赞失败');
+    } finally {
+      setLikePending(false);
+    }
+  }, [aid, bvid, likePending, disliked, liked, localLikeCount, bounce, likeScale, showIsland]);
+
+  const handleCoinPress = useCallback(async () => {
+    if (!aid || coinPending) return;
+    bounce(coinScale);
+    if (coined) {
+      showIsland({ type: 'info', title: '已投过币', message: '投币后无法撤销哦' });
+      return;
+    }
+
+    const prevCoined = coined;
+    const prevCount = localCoinCount;
+    setCoined(true);
+    setLocalCoinCount(prevCount + 1);
+    setCoinPending(true);
+
+    try {
+      await addVideoCoin({ aid, multiply: 1, selectLike: 0, bvid });
+      showIsland({ type: 'success', title: '投币成功', icon: 'clover' });
+    } catch (e: any) {
+      setCoined(prevCoined);
+      setLocalCoinCount(prevCount);
+      Alert.alert('操作失败', e?.message || '投币失败');
+    } finally {
+      setCoinPending(false);
+    }
+  }, [aid, bvid, coinPending, coined, localCoinCount, bounce, coinScale, showIsland]);
+
+  const handleFavPress = useCallback(async () => {
+    if (!aid || favPending) return;
+    const prevFaved = faved;
+    const nextFaved = !prevFaved;
+    const prevCount = localFavCount;
+    const nextCount = nextFaved ? prevCount + 1 : Math.max(0, prevCount - 1);
+
+    setFaved(nextFaved);
+    setLocalFavCount(nextCount);
+    bounce(favScale);
+    setFavPending(true);
+
+    try {
+      console.log('[InfoBlock] Calling setVideoFavorite, nextFaved:', nextFaved);
+      await setVideoFavorite({
+        aid,
+        addMediaIds: nextFaved ? [0] : [],
+        delMediaIds: nextFaved ? [] : [0],
+        bvid,
       });
-      return next;
-    });
-    runBounce(coinScale);
-  };
+      console.log('[InfoBlock] setVideoFavorite success, showing island');
+      if (nextFaved) {
+        showIsland({
+          type: 'success',
+          title: '收藏成功',
+          message: '已存入默认收藏夹',
+          actionLabel: '更换',
+          renderPanel: () => (
+            <FolderSelector
+              aid={aid!}
+              onSelected={(title) => {
+                showIsland({ type: 'success', title: '已更改收藏夹', message: `已移至 ${title}` });
+              }}
+            />
+          )
+        });
+        console.log('[InfoBlock] showIsland called');
+      }
+    } catch (e: any) {
+      console.error('[InfoBlock] setVideoFavorite failed:', e);
+      setFaved(prevFaved);
+      setLocalFavCount(prevCount);
+      Alert.alert('操作失败', e?.message || '收藏失败');
+    } finally {
+      setFavPending(false);
+    }
+  }, [aid, bvid, favPending, faved, localFavCount, bounce, favScale, showIsland]);
 
-  const handleFavPress = () => {
-    setFaved((prev) => !prev);
-    runBounce(favScale);
-  };
-
-  const handleSharePress = () => {
-    setShareMode((prev) => !prev);
-  };
-
-  const handleShareOption = (key: string) => {
-    // TODO: 实现实际分享逻辑
-    console.log('Share to:', key);
-    setShareMode(false);
-  };
+  const handleSharePress = useCallback(async () => {
+    if (!bvid) return;
+    try {
+      const url = `https://www.bilibili.com/video/${bvid}`;
+      await Share.share({
+        message: `${title} ${url}`,
+        url: url,
+        title: '分享视频',
+      });
+    } catch (error: any) {
+      console.warn('Share failed:', error.message);
+    }
+  }, [bvid, title]);
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title} numberOfLines={2}>
-        {title}
-      </Text>
+    <View style={[styles.container, { paddingHorizontal: responsive.paddingH, paddingVertical: responsive.paddingV }]}>
+      <View style={styles.headerRow}>
+        <View style={styles.titleContent}>
+          <Text style={[styles.title, { fontSize: responsive.titleSize }]} numberOfLines={1}>{title}</Text>
+          <Pressable style={styles.subtitlePressable} onPress={onShowInfo}>
+            <View style={styles.subtitleRow}>
+              {/* Metric Ticker */}
+              <ReAnimated.View style={[{ height: responsive.subtitleSize * 1.4, justifyContent: 'center', overflow: 'hidden', flexShrink: 0 }, metricContainerStyle]}>
+                {/* 播放量 */}
+                <ReAnimated.Text
+                  style={[styles.subtitle, { fontSize: responsive.subtitleSize, position: 'absolute', top: 0, bottom: 0, textAlignVertical: 'center' }, playCountStyle]}
+                  numberOfLines={1}
+                >
+                  {playCountText}
+                </ReAnimated.Text>
+                
+                {/* 在线人数 */}
+                <ReAnimated.View
+                  style={[{ position: 'absolute', top: 0, bottom: 0, flexDirection: 'row', alignItems: 'center' }, onlineCountStyle]}
+                >
+                  <Text style={[styles.subtitle, { fontSize: responsive.subtitleSize, color: colors.accent }]} numberOfLines={1}>
+                    {onlineCountText}
+                  </Text>
+                  {!!onlineCountText && (
+                    <MaterialCommunityIcons
+                      name="account-eye-outline"
+                      size={onlineIconSize}
+                      color={colors.accent}
+                      style={{ marginLeft: onlineIconGap }}
+                    />
+                  )}
+                </ReAnimated.View>
+              </ReAnimated.View>
 
-      <View style={styles.topRow}>
-        <Pressable style={styles.channelSection} onPress={onPressUp} disabled={!onPressUp}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{upName ? upName.charAt(0) : 'UP'}</Text>
-          </View>
-          <View style={styles.channelInfo}>
-            <Text style={styles.channelName} numberOfLines={1}>
-              {upName}
+              <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, flexGrow: 1, minWidth: 0 }}>
+                <Text
+                  style={[styles.subtitle, { fontSize: responsive.subtitleSize, flexShrink: 1, minWidth: 0 }]}
+                  numberOfLines={1}
+                >
+                  {' · '}
+                  {(desc || '').replace(/\s+/g, ' ').slice(0, 40)}
+                </Text>
+                <Text style={[styles.moreText, { fontSize: responsive.subtitleSize }]}>...更多</Text>
+              </View>
+            </View>
+          </Pressable>
+          {/* Hidden measurement texts (do not affect layout) */}
+          <View style={styles.metricMeasureBox} pointerEvents="none">
+            <Text
+              style={[styles.subtitle, { fontSize: responsive.subtitleSize }]}
+              numberOfLines={1}
+              onTextLayout={(e) => { playMetricWidth.value = (e.nativeEvent.lines?.[0]?.width || 0) + metricPadding; }}
+            >
+              {playCountText}
             </Text>
-            {!!fansCount && fansCount > 0 && (
-              <Text style={styles.subCount} numberOfLines={1}>
-                {formatCount(fansCount)} 粉丝
+            {!!onlineCountText && (
+              <Text
+                style={[styles.subtitle, { fontSize: responsive.subtitleSize, color: colors.accent }]}
+                numberOfLines={1}
+                onTextLayout={(e) => {
+                  const w = e.nativeEvent.lines?.[0]?.width || 0;
+                  onlineMetricWidth.value = w + onlineIconGap + onlineIconSize + metricPadding;
+                }}
+              >
+                {onlineCountText}
               </Text>
             )}
           </View>
-          <Pressable
-            style={styles.btnSubscribe}
-            android_ripple={{ color: 'rgba(0,0,0,0.15)' }}
-          >
-            <Text style={styles.btnSubscribeText}>关注</Text>
-          </Pressable>
-        </Pressable>
-
-        <View style={styles.actionsSection}>
-          {/* 主操作按钮组 - 淡入淡出 */}
-          <Animated.View
-            style={[styles.actionButtonsRow, { opacity: actionButtonsOpacity }]}
-            pointerEvents={shareMode ? 'none' : 'auto'}
-          >
-            {/* 点赞/踩 组合按钮 */}
-            <View style={styles.glassPill}>
-              <Pressable
-                style={styles.actionBtn}
-                android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
-                onPress={handleLikePress}
-              >
-                <Animated.View style={[styles.actionRow, { transform: [{ scale: likeScale }] }]}>
-                  <MaterialCommunityIcons
-                    name={liked ? 'thumb-up' : 'thumb-up-outline'}
-                    size={20}
-                    color={liked ? '#FB7299' : colors.textPrimary}
-                  />
-                  <Text style={[styles.actionText, liked && styles.actionTextLikeActive]}>
-                    {formatCount(likeCount)}
-                  </Text>
-                </Animated.View>
-              </Pressable>
-              <View style={styles.separator} />
-              <Pressable
-                style={styles.actionBtnSmall}
-                android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
-                onPress={handleDislikePress}
-              >
-                <Animated.View
-                  style={{
-                    transform: [{
-                      rotate: dislikeRotate.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: ['0deg', '-20deg'],
-                      }),
-                    }],
-                  }}
-                >
-                  <MaterialCommunityIcons
-                    name={disliked ? 'thumb-down' : 'thumb-down-outline'}
-                    size={20}
-                    color={disliked ? '#FB7299' : colors.textPrimary}
-                  />
-                </Animated.View>
-              </Pressable>
-            </View>
-
-            {/* 投币按钮 */}
-            <Pressable
-              style={styles.glassPillSingle}
-              android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
-              onPress={handleCoinPress}
-            >
-              <Animated.View style={[styles.actionRow, { transform: [{ scale: coinScale }] }]}>
-                <MaterialCommunityIcons
-                  name="circle-multiple"
-                  size={20}
-                  color={coined ? '#00AEEC' : colors.textPrimary}
-                />
-                <Text style={[styles.actionText, coined && styles.actionTextCoinActive]}>
-                  {formatCount(coinCount)}
-                </Text>
-              </Animated.View>
-            </Pressable>
-
-            {/* 收藏按钮 */}
-            <Pressable
-              style={styles.glassPillSingle}
-              android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
-              onPress={handleFavPress}
-            >
-              <Animated.View style={[styles.actionRow, { transform: [{ scale: favScale }] }]}>
-                <MaterialCommunityIcons
-                  name={faved ? 'star' : 'star-outline'}
-                  size={20}
-                  color={faved ? '#F3A034' : colors.textPrimary}
-                />
-                <Text style={[styles.actionText, faved && styles.actionTextFavActive]}>
-                  收藏
-                </Text>
-              </Animated.View>
-            </Pressable>
-          </Animated.View>
-
-          {/* 分享选项组 - 淡入淡出，绝对定位叠加 */}
-          <Animated.View
-            style={[styles.shareOptionsRow, { opacity: shareOptionsOpacity }]}
-            pointerEvents={shareMode ? 'auto' : 'none'}
-          >
-            {SHARE_OPTIONS.map((opt) => (
-              <Pressable
-                key={opt.key}
-                style={styles.shareIconBtn}
-                android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
-                onPress={() => handleShareOption(opt.key)}
-              >
-                <MaterialCommunityIcons name={opt.icon as any} size={20} color={opt.color} />
-              </Pressable>
-            ))}
-          </Animated.View>
-
-          {/* 分享按钮 - 始终显示，带发光效果 */}
-          <Animated.View
-            style={[
-              styles.shareIconBtn,
-              {
-                borderColor: shareButtonGlow.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: ['rgba(255,255,255,0.05)', 'rgba(78,156,255,0.5)'],
-                }),
-                backgroundColor: shareButtonGlow.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: ['rgba(255,255,255,0.08)', 'rgba(78,156,255,0.2)'],
-                }),
-              },
-            ]}
-          >
-            <Pressable
-              style={styles.shareIconBtnInner}
-              android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
-              onPress={handleSharePress}
-            >
-              <MaterialCommunityIcons
-                name="share"
-                size={20}
-                color={shareMode ? '#4e9cff' : colors.textPrimary}
-              />
-            </Pressable>
-          </Animated.View>
         </View>
       </View>
 
-      <Pressable style={styles.descriptionBox} onPress={onShowInfo} android_ripple={{ color: 'rgba(255,255,255,0.06)' }}>
-        <View style={styles.descMetaRow}>
-          <Text style={styles.descMetaText} numberOfLines={1}>
-            {formatCount(playCount)} 次观看 · 弹幕 {formatCount(danmakuCount)} · 已解析 {parsedDanmakuCount} 条
-          </Text>
+      <View style={[styles.topRow, { gap: moderateScale(16, 0.1) }]}>
+        <Pressable style={styles.channelSection} onPress={onPressUp}>
+          <SmartImage uri={upFace || ''} variant="avatar" style={[styles.avatar, { width: responsive.avatarSize, height: responsive.avatarSize }]} />
+          <View style={styles.channelInfo}>
+            <Text style={[styles.channelName, { fontSize: moderateScale(13, 0.1) }]} numberOfLines={1}>{upName}</Text>
+            {!!localFansCount && <Text style={[styles.subCount, { fontSize: moderateScale(10, 0.1) }]}>{formatCount(localFansCount)} 粉丝</Text>}
+          </View>
+          <Pressable
+            style={[
+              styles.btnSubscribe,
+              subscribed && styles.btnSubscribed,
+              subPending && { opacity: 0.6 },
+              { height: moderateScale(28, 0.1), paddingHorizontal: moderateScale(12, 0.1) },
+            ]}
+            onPress={handleSubscribePress}
+            disabled={!upMid || subPending}
+          >
+            <Text style={[styles.btnSubscribeText, subscribed && styles.btnSubscribedText, { fontSize: moderateScale(12, 0.1) }]}>
+              {subscribed ? '已关注' : '关注'}
+            </Text>
+          </Pressable>
+        </Pressable>
+
+        <View style={[styles.actionsSection, { gap: moderateScale(6, 0.1) }]}>
+          <VideoActionRow 
+            likeCount={localLikeCount}
+            coinCount={localCoinCount}
+            favCount={localFavCount || 0}
+            liked={liked}
+            coined={coined}
+            faved={faved}
+            onLikePress={handleLikePress}
+            onCoinPress={handleCoinPress}
+            onFavPress={handleFavPress}
+            onSharePress={handleSharePress}
+          />
         </View>
-        {!!desc && (
-          <Text style={styles.descText} numberOfLines={2}>
-            {desc}
-            <Text style={styles.descMore}>  更多</Text>
-          </Text>
-        )}
-      </Pressable>
+      </View>
     </View>
   );
 };
@@ -334,216 +540,26 @@ function formatCount(num: number): string {
   return num.toString();
 }
 
-function formatDuration(seconds?: number): string {
-  if (!seconds || seconds <= 0) return '';
-  const s = Math.floor(seconds % 60)
-    .toString()
-    .padStart(2, '0');
-  const m = Math.floor((seconds / 60) % 60)
-    .toString()
-    .padStart(2, '0');
-  const h = Math.floor(seconds / 3600);
-  if (h > 0) {
-    return `${h}:${m}:${s}`;
-  }
-  return `${m}:${s}`;
-}
-
 const styles = StyleSheet.create({
-  container: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 10,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: colors.textPrimary,
-    marginBottom: 10,
-  },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 20,
-  },
-  channelSection: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexShrink: 1,
-  },
-  avatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: colors.surface,
-    borderWidth: 2,
-    borderColor: 'rgba(255,255,255,0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-  },
-  avatarText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.textPrimary,
-  },
-  channelInfo: {
-    marginRight: 8,
-  },
-  channelName: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: colors.textPrimary,
-  },
-  subCount: {
-    marginTop: 2,
-    fontSize: 11,
-    color: colors.textSecondary,
-  },
-  btnSubscribe: {
-    paddingHorizontal: 20,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#f1f1f1',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginLeft: 8,
-  },
-  btnSubscribeText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#0f0f0f',
-  },
-  actionsSection: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 8,
-  },
-  actionButtonsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  shareOptionsRow: {
-    position: 'absolute',
-    right: 44, // 分享按钮宽度 + gap
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  glassPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.05)',
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    overflow: 'hidden',
-  },
-  glassPillSingle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.05)',
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    paddingHorizontal: 14,
-    height: 36,
-    gap: 6,
-  },
-  shareIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.05)',
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    overflow: 'hidden',
-  },
-  shareIconBtnInner: {
-    width: '100%',
-    height: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  actionBtn: {
-    position: 'relative',
-    paddingHorizontal: 14,
-    height: 36,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  actionBtnSmall: {
-    paddingHorizontal: 12,
-    height: 36,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  actionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  actionText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.textPrimary,
-  },
-  actionTextLikeActive: {
-    color: '#FB7299',
-  },
-  actionTextCoinActive: {
-    color: '#00AEEC',
-  },
-  actionTextFavActive: {
-    color: '#F3A034',
-  },
-  separator: {
-    width: StyleSheet.hairlineWidth,
-    height: 16,
-    backgroundColor: 'rgba(255,255,255,0.15)',
-  },
-  descriptionBox: {
-    marginTop: 12,
-    borderRadius: 10,
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-  },
-  descMetaRow: {
-    marginBottom: 4,
-  },
-  descMetaText: {
-    fontSize: 13,
-    color: colors.textSecondary,
-  },
-  descText: {
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  descMore: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.textPrimary,
-  },
-  infoActionsRow: {
-    marginTop: 10,
-    flexDirection: 'row',
-  },
-  infoActionButton: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.borderSoft,
-    alignItems: 'center',
-  },
-  infoActionText: {
-    fontSize: 12,
-    color: colors.textPrimary,
-  },
+  container: { },
+  headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
+  titleContent: { flex: 1 },
+  title: { fontWeight: '700', color: colors.textPrimary },
+  subtitlePressable: { marginTop: 2, alignSelf: 'stretch' },
+  subtitleRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', maxWidth: '100%' },
+  subtitle: { flexShrink: 1, color: colors.textSecondary },
+  moreText: { fontWeight: '700', color: colors.textPrimary, marginLeft: 4 },
+  // Give it a very large width so Text measures at natural width (not constrained by parent flex width).
+  metricMeasureBox: { position: 'absolute', left: -10000, top: -10000, opacity: 0 },
+  topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  channelSection: { flexDirection: 'row', alignItems: 'center', flexShrink: 1 },
+  avatar: { borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.1)', marginRight: 10 },
+  channelInfo: { marginRight: 8 },
+  channelName: { fontWeight: '500', color: colors.textPrimary },
+  subCount: { marginTop: 1, color: colors.textSecondary },
+  btnSubscribe: { borderRadius: 14, backgroundColor: '#f1f1f1', justifyContent: 'center', alignItems: 'center', marginLeft: 8 },
+  btnSubscribeText: { fontWeight: '600', color: '#0f0f0f' },
+  btnSubscribed: { backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
+  btnSubscribedText: { color: colors.textPrimary },
+  actionsSection: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
 });

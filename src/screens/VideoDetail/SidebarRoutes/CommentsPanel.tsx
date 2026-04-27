@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
+import { View, Text, StyleSheet, Pressable } from 'react-native';
+import { FlashList, ListRenderItem } from '@shopify/flash-list';
 import SmartImage from '@components/SmartImage';
 import { colors } from '../../../theme/colors';
 import { EmojiText } from '../../../components/EmojiText';
@@ -84,23 +85,14 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
     }
   }, [loading, loadingMore]);
 
-  const handleScroll = useCallback(
-    (e: any) => {
-      if (!onLoadMore) return;
-      if (!hasMore) return;
-      if (loading || loadingMore) return;
-      if (loadMoreLockRef.current) return;
-      const ne = e?.nativeEvent;
-      const layoutH = ne?.layoutMeasurement?.height || 0;
-      const offsetY = ne?.contentOffset?.y || 0;
-      const contentH = ne?.contentSize?.height || 0;
-      if (layoutH + offsetY >= contentH - 120) {
-        loadMoreLockRef.current = true;
-        onLoadMore();
-      }
-    },
-    [hasMore, loading, loadingMore, onLoadMore]
-  );
+  const handleEndReached = useCallback(() => {
+    if (!onLoadMore) return;
+    if (!hasMore) return;
+    if (loading || loadingMore) return;
+    if (loadMoreLockRef.current) return;
+    loadMoreLockRef.current = true;
+    onLoadMore();
+  }, [hasMore, loading, loadingMore, onLoadMore]);
 
   const safeComments = useMemo(() => (Array.isArray(comments) ? comments.filter(Boolean) : []), [comments]);
 
@@ -129,6 +121,122 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
     }
     return <Text style={textStyle}>{parts}</Text>;
   }, []);
+
+  const renderCommentItem: ListRenderItem<SidebarCommentItem> = useCallback(
+    ({ item: c }) => {
+      const rcount = typeof c?.rcount === 'number' ? c.rcount : 0;
+      const previewReplies = Array.isArray(c?.previewReplies) ? c.previewReplies : [];
+      const repliesToRoot = previewReplies.filter((r) => !r.parentId || r.parentId === c.id);
+      const canEnterThread = rcount > 0 && !!commentOid;
+      const hasMoreReplies = rcount > repliesToRoot.length;
+      const previewAvatars = Array.isArray(c?.previewAvatars) ? c.previewAvatars.filter(Boolean).slice(0, 3) : [];
+      const showSpine = repliesToRoot.length > 0;
+
+      return (
+        <View style={styles.commentBlock}>
+          <View style={styles.rootRow}>
+            <View style={styles.avatarBox}>
+              <Pressable
+                onPress={() => {
+                  const m = typeof c?.mid === 'number' ? c.mid : NaN;
+                  if (Number.isFinite(m) && m > 0) onPressUser && onPressUser(m);
+                }}
+                disabled={!(typeof c?.mid === 'number' && Number.isFinite(c.mid) && c.mid > 0)}
+              >
+                <SmartImage
+                  uri={c.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg'}
+                  variant="avatar"
+                  style={styles.rootAvatar}
+                />
+              </Pressable>
+              <View style={[styles.threadSpine, !showSpine && styles.threadSpineHidden]} />
+            </View>
+
+            <View style={styles.contentBox}>
+              <View style={styles.userHeader}>
+                <Text style={styles.username} numberOfLines={1}>{c.uname}</Text>
+                <Text style={styles.likeText}>{formatCount(c.like)}</Text>
+              </View>
+
+              <EmojiText text={c.message || ''} textStyle={styles.text} atStyle={styles.atUserText} emojiMap={c.emojiMap} />
+
+              {repliesToRoot.length > 0 && (
+                <View style={styles.subList}>
+                  {repliesToRoot.map((r) => (
+                    <View key={r.id} style={styles.subItem}>
+                      <Pressable
+                        onPress={() => {
+                          const m = typeof r?.mid === 'number' ? r.mid : NaN;
+                          if (Number.isFinite(m) && m > 0) onPressUser && onPressUser(m);
+                        }}
+                        disabled={!(typeof r?.mid === 'number' && Number.isFinite(r.mid) && r.mid > 0)}
+                      >
+                        <SmartImage
+                          uri={r.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg'}
+                          variant="avatar"
+                          style={styles.subAvatar}
+                        />
+                      </Pressable>
+                      <View style={styles.subContent}>
+                        <View style={styles.replyMetaRow}>
+                          <Text style={styles.subUserName} numberOfLines={1}>{r.uname}</Text>
+                          {r.replyToName && (
+                            <>
+                              <Text style={styles.replyMetaText}> 回复 </Text>
+                              <Text style={styles.atUserText}>@{r.replyToName}</Text>
+                            </>
+                          )}
+                        </View>
+                        <EmojiText text={r.message || ''} textStyle={styles.subText} atStyle={styles.atUserText} emojiMap={r.emojiMap} />
+                        {!!FollowupListComponent && typeof r.rcount === 'number' && r.rcount > 0 && (
+                          <FollowupListComponent
+                            oid={commentOid}
+                            rootId={c.id}
+                            parentId={r.id}
+                            totalCount={r.rcount}
+                            prefetch
+                            rootUname={c.uname}
+                          />
+                        )}
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              {hasMoreReplies && (
+                <Pressable
+                  style={styles.moreReplyBtn}
+                  onPress={() => onEnterThread && onEnterThread(c)}
+                >
+                  <View style={styles.previewAvatars}>
+                    {previewAvatars.map((uri, idx) => (
+                      <SmartImage
+                        key={`${c.id}_more_${idx}`}
+                        uri={uri || 'https://i0.hdslb.com/bfs/face/member/noface.jpg'}
+                        variant="avatar"
+                        style={[styles.previewAvatar, idx > 0 && { marginLeft: -10 }]}
+                      />
+                    ))}
+                  </View>
+                  <Text style={styles.moreReplyText}>
+                    展开 {formatCount(rcount)} 条回复 ↓
+                  </Text>
+                </Pressable>
+              )}
+
+              {canEnterThread && (
+                <Pressable style={styles.threadButton} onPress={() => onEnterThread && onEnterThread(c)}>
+                  <Text style={styles.threadButtonText}>查看回复详情</Text>
+                </Pressable>
+              )}
+            </View>
+          </View>
+        </View>
+      );
+    },
+    [commentOid, onEnterThread, onPressUser]
+  );
 
   return (
     <View style={styles.overlay}>
@@ -159,130 +267,25 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.listContent} scrollEventThrottle={16} onScroll={handleScroll}>
-        {loading ? (
-          <Text style={styles.metaText}>评论加载中...</Text>
-        ) : error ? (
-          <Text style={styles.metaText}>{error}</Text>
-        ) : safeComments.length === 0 ? (
-          <Text style={styles.metaText}>暂无评论</Text>
-        ) : (
-          safeComments.map((c) => {
-            const rcount = typeof c?.rcount === 'number' ? c.rcount : 0;
-            const previewReplies = Array.isArray(c?.previewReplies) ? c.previewReplies : [];
-            const repliesToRoot = previewReplies.filter((r) => !r.parentId || r.parentId === c.id);
-            const canEnterThread = rcount > 0 && !!commentOid;
-            const hasMoreReplies = rcount > repliesToRoot.length;
-            const previewAvatars = Array.isArray(c?.previewAvatars) ? c.previewAvatars.filter(Boolean).slice(0, 3) : [];
-            const showSpine = repliesToRoot.length > 0;
-
-            return (
-              <View key={c.id} style={styles.commentBlock}>
-                <View style={styles.rootRow}>
-                  <View style={styles.avatarBox}>
-                    <Pressable
-                      onPress={() => {
-                        const m = typeof c?.mid === 'number' ? c.mid : NaN;
-                        if (Number.isFinite(m) && m > 0) onPressUser && onPressUser(m);
-                      }}
-                      disabled={!(typeof c?.mid === 'number' && Number.isFinite(c.mid) && c.mid > 0)}
-                    >
-                      <SmartImage
-                        uri={c.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg'}
-                        variant="avatar"
-                        style={styles.rootAvatar}
-                      />
-                    </Pressable>
-                    <View style={[styles.threadSpine, !showSpine && styles.threadSpineHidden]} />
-                  </View>
-
-                  <View style={styles.contentBox}>
-                    <View style={styles.userHeader}>
-                      <Text style={styles.username} numberOfLines={1}>{c.uname}</Text>
-                      <Text style={styles.likeText}>{formatCount(c.like)}</Text>
-                    </View>
-
-                    <EmojiText text={c.message || ''} textStyle={styles.text} atStyle={styles.atUserText} emojiMap={c.emojiMap} />
-
-                    {repliesToRoot.length > 0 && (
-                      <View style={styles.subList}>
-                        {repliesToRoot.map((r) => (
-                          <View key={r.id} style={styles.subItem}>
-                            <Pressable
-                              onPress={() => {
-                                const m = typeof r?.mid === 'number' ? r.mid : NaN;
-                                if (Number.isFinite(m) && m > 0) onPressUser && onPressUser(m);
-                              }}
-                              disabled={!(typeof r?.mid === 'number' && Number.isFinite(r.mid) && r.mid > 0)}
-                              >
-                                <SmartImage
-                                  uri={r.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg'}
-                                  variant="avatar"
-                                  style={styles.subAvatar}
-                                />
-                            </Pressable>
-                            <View style={styles.subContent}>
-                              <View style={styles.replyMetaRow}>
-                                <Text style={styles.subUserName} numberOfLines={1}>{r.uname}</Text>
-                                {r.replyToName ? (
-                                  <>
-                                    <Text style={styles.replyMetaText}> 回复 </Text>
-                                    <EmojiText text={`@${r.replyToName}`} textStyle={styles.atUserText} atStyle={styles.atUserText} />
-                                  </>
-                                ) : null}
-                              </View>
-                              <EmojiText text={r.message || ''} textStyle={styles.subText} atStyle={styles.atUserText} emojiMap={r.emojiMap} />
-                              {!!FollowupListComponent && typeof r.rcount === 'number' && r.rcount > 0 && (
-                                <FollowupListComponent
-                                  oid={commentOid}
-                                  rootId={c.id}
-                                  parentId={r.id}
-                                  totalCount={r.rcount}
-                                  prefetch
-                                  rootUname={c.uname}
-                                />
-                              )}
-                            </View>
-                          </View>
-                        ))}
-
-                        {hasMoreReplies && (
-                          <Pressable
-                            style={[styles.moreReplyBtn, !canEnterThread && styles.moreReplyBtnDisabled]}
-                            onPress={() => {
-                              if (!canEnterThread) return;
-                              onEnterThread && onEnterThread({ ...c });
-                            }}
-                          >
-                            <View style={styles.previewAvatars}>
-                              {previewAvatars.map((uri, idx) => (
-                                <SmartImage
-                                  key={`${c.id}_more_${idx}`}
-                                  uri={uri}
-                                  variant="avatar"
-                                  style={[styles.previewAvatar, idx > 0 && { marginLeft: -10 }]}
-                                />
-                              ))}
-                              {previewAvatars.length === 0 && (
-                                <View style={[styles.previewAvatar, { backgroundColor: colors.surfaceMuted }]} />
-                              )}
-                            </View>
-                            <Text style={styles.moreReplyText}>
-                              {canEnterThread ? `展开更多 ${formatCount(rcount - repliesToRoot.length)} 条回复 ↓` : '暂无更多回复'}
-                            </Text>
-                          </Pressable>
-                        )}
-                      </View>
-                    )}
-                  </View>
-                </View>
-              </View>
-            );
-          })
-        )}
-
-        {!!loadingMore && <Text style={styles.metaText}>正在加载更多...</Text>}
-      </ScrollView>
+      <FlashList
+        data={loading ? [] : safeComments}
+        renderItem={renderCommentItem}
+        keyExtractor={(item) => String(item.id)}
+        onEndReached={handleEndReached}
+        onEndReachedThreshold={0.6}
+        contentContainerStyle={styles.listContent}
+        scrollEventThrottle={16}
+        ListEmptyComponent={
+          loading ? <Text style={styles.metaText}>评论加载中...</Text>
+          : error ? <Text style={styles.metaText}>{error}</Text>
+          : <Text style={styles.metaText}>暂无评论</Text>
+        }
+        ListFooterComponent={
+          loadingMore ? <Text style={styles.metaText}>正在加载更多...</Text>
+          : !hasMore && safeComments.length > 0 ? <Text style={styles.metaText}>没有更多了</Text>
+          : null
+        }
+      />
 
       <View style={styles.bottomBar}>
         <View style={styles.myAvatarPlaceholder}>
@@ -504,6 +507,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     alignSelf: 'flex-start',
     marginTop: 2,
+  },
+  threadButton: {
+    alignSelf: 'flex-start',
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderSoft,
+  },
+  threadButtonText: {
+    fontSize: 12,
+    color: colors.accent,
+    fontWeight: '700',
   },
   moreReplyBtnDisabled: {
     opacity: 0.6,

@@ -1,10 +1,5 @@
 /**
- * 控制栏样式
- * Material 3 无彩色风格
- *
- * 布局：
- * - 中心：弹幕开关 | 播放按钮 | 设置按钮
- * - 底部：时间 + 进度条 + 全屏按钮
+ * 控制栏样式 - 胶囊岛大屏重构版
  */
 
 import { StyleSheet } from 'react-native';
@@ -21,79 +16,13 @@ export const controlsStyles = StyleSheet.create({
     zIndex: 20,
   },
 
-  // ============ 顶部渐变（仅背景，无内容） ============
+  // ============ 渐变遮罩 ============
   topBarGradient: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
-    height: 80,
-  },
-
-  // ============ 中心控制区 ============
-  centerControls: {
-    position: 'absolute',
-    top: '50%',
-    left: '50%',
-    transform: [
-      { translateX: -120 },
-      { translateY: -40 },
-    ],
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 24,
-    width: 240,
-    justifyContent: 'center',
-  },
-
-  // 侧边按钮（弹幕开关、设置）- M3 风格
-  sideBtn: {
-    width: 56,
-    height: 56,
-    borderRadius: 16,
-    backgroundColor: COLORS.SURFACE,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.OUTLINE,
-  },
-
-  // 中心播放按钮 - M3 无彩色风格
-  playBtn: {
-    width: SIZES.PLAY_BUTTON_SIZE,
-    height: SIZES.PLAY_BUTTON_SIZE,
-    borderRadius: SIZES.PLAY_BUTTON_SIZE / 2,
-    backgroundColor: COLORS.WHITE,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-
-  loadingIndicator: {
-    width: SIZES.PLAY_BUTTON_SIZE,
-    height: SIZES.PLAY_BUTTON_SIZE,
-    borderRadius: SIZES.PLAY_BUTTON_SIZE / 2,
-    backgroundColor: COLORS.SURFACE,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.OUTLINE,
-  },
-
-  loadingText: {
-    color: COLORS.TEXT_SECONDARY,
-    fontSize: 12,
-    fontWeight: '500',
-  },
-
-  // ============ 底部栏 ============
-  bottomBar: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    paddingHorizontal: 24,
-    paddingBottom: 24,
-    paddingTop: 12,
+    height: 100,
   },
 
   bottomBarGradient: {
@@ -104,12 +33,161 @@ export const controlsStyles = StyleSheet.create({
     height: 120,
   },
 
-  // ============ 时间显示 ============
-  timeRow: {
+  // ============ 顶部栏（inline 左上角箭头） ============
+  topHeader: {
+    position: 'absolute',
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    zIndex: 25,
+  },
+
+  topRightHeader: {
+    position: 'absolute',
+    flexDirection: 'row',
+    alignItems: 'center',
+    zIndex: 25,
+  },
+
+  backBtn: {
+    width: 40,
+    height: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+          // ============ 左侧控制岛 (Left Capsule Island) ============
+
+          leftIsland: {
+
+            position: 'absolute',
+
+            left: 24,
+
+            top: '50%',
+
+            transform: [{ translateY: -120 }], // 恢复垂直居中
+
+            width: 54,
+
+            backgroundColor: 'rgba(0, 0, 0, 0.25)', // 大幅降低不透明度
+
+            borderRadius: 32,
+
+            paddingVertical: 12,
+
+            alignItems: 'center',
+
+            gap: 16,
+
+            borderWidth: 1,
+
+            borderColor: 'rgba(255, 255, 255, 0.12)',
+
+            zIndex: 60,
+
+            overflow: 'hidden',
+
+          },
+
+      
+
+        islandBtn: {
+
+          width: 40,
+
+          height: 40,
+
+          borderRadius: 20,
+
+          justifyContent: 'center',
+
+          alignItems: 'center',
+
+          backgroundColor: 'rgba(255, 255, 255, 0.05)',
+
+        },
+
+      
+
+        playBtnIsland: {
+
+          width: 44,
+
+          height: 44,
+
+          borderRadius: 22,
+
+          backgroundColor: COLORS.WHITE,
+
+          justifyContent: 'center',
+
+          alignItems: 'center',
+
+          marginVertical: 4,
+
+          shadowColor: '#000',
+
+          shadowOffset: { width: 0, height: 2 },
+
+          shadowOpacity: 0.3,
+
+          shadowRadius: 6,
+
+          elevation: 4,
+
+        },
+
+      
+
+        // ============ 底部控制区 (Transparent Layout) ============
+
+        bottomDock: {
+
+          position: 'absolute',
+
+          bottom: 0,
+
+          left: 0,
+
+          right: 0,
+
+          height: 100, // 稍微增加高度以容纳更大的内边距
+
+          flexDirection: 'column',
+
+          justifyContent: 'flex-end',
+
+          paddingHorizontal: 24,
+
+          paddingBottom: 28, // 增加底部边距，避开系统条，视觉更平衡
+
+          zIndex: 60,
+
+        },
+  bottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+  },
+
+  timeDisplayIsland: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+
+  seekRowIsland: {
+    flex: 1,
+    height: 30,
+    justifyContent: 'center',
+  },
+
+  fullscreenBtnIsland: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 
   timeText: {
@@ -125,39 +203,22 @@ export const controlsStyles = StyleSheet.create({
     fontWeight: '400',
     fontVariant: ['tabular-nums'],
   },
+  // (keep single seekRowIsland/fullscreenBtnIsland definitions above)
 
-  // ============ 进度条行 ============
-  seekRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-  },
-
-  // ============ 全屏按钮 - M3 风格 ============
-  fullscreenBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: COLORS.SURFACE,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.OUTLINE,
-  },
-
-  // ============ 拖动时间显示 ============
+  // ============ 拖动预览时间 ============
   seekTimeDisplay: {
     position: 'absolute',
     top: '30%',
     left: 0,
     right: 0,
     alignItems: 'center',
+    zIndex: 40,
   },
 
   seekTimeText: {
     color: COLORS.WHITE,
     fontSize: 48,
-    fontWeight: '600',
+    fontWeight: '700',
     textShadowColor: 'rgba(0, 0, 0, 0.5)',
     textShadowOffset: { width: 0, height: 2 },
     textShadowRadius: 12,

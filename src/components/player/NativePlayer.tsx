@@ -148,6 +148,7 @@ export const NativePlayer = React.forwardRef<NativePlayerRef, NativePlayerProps>
       onEnd,
       onQualityChange,
       onFullscreenChange,
+      onCollapseToPip,
       onError,
     } = props;
 
@@ -308,6 +309,13 @@ export const NativePlayer = React.forwardRef<NativePlayerRef, NativePlayerProps>
     // 计算进度
     const progress = calculateProgress(state.currentTime, state.duration);
 
+    // App-only brightness (do not change system brightness). Implemented as a dimming overlay.
+    const brightnessOverlayOpacity = useMemo(() => {
+      const b = typeof state.brightness === 'number' ? state.brightness : 1;
+      if (!Number.isFinite(b)) return 0;
+      return Math.max(0, Math.min(1, 1 - b));
+    }, [state.brightness]);
+
     // 原生视频不可用时的回退
     if (!hasNativeVideo) {
       return (
@@ -353,6 +361,15 @@ export const NativePlayer = React.forwardRef<NativePlayerRef, NativePlayerProps>
                 <Text style={styles.noSourceText}>等待视频加载...</Text>
               </View>
             )}
+            {brightnessOverlayOpacity > 0 ? (
+              <View
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFill,
+                  { backgroundColor: '#000', opacity: brightnessOverlayOpacity },
+                ]}
+              />
+            ) : null}
           </View>
 
           {/* 手势指示器 */}
@@ -382,6 +399,7 @@ export const NativePlayer = React.forwardRef<NativePlayerRef, NativePlayerProps>
             onToggleDanmaku={playerControls.handleToggleDanmaku}
             onToggleFullscreen={playerControls.handleToggleFullscreen}
             onOpenSettings={playerControls.handleOpenSettings}
+            onCollapseToPip={onCollapseToPip}
             onResetHideTimer={playerControls.scheduleHideControls}
           />
 
@@ -404,7 +422,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#000',
   },
-  videoWrapper: {
+  videoWrapper: ({
     position: 'absolute',
     top: 0,
     left: 0,
@@ -412,7 +430,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     // 将视频层渲染到独立的硬件纹理，避免影响 UI 帧率
     renderToHardwareTextureAndroid: true,
-  },
+  } as any),
   video: {
     position: 'absolute',
     top: 0,

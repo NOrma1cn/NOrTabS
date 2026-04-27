@@ -133,6 +133,11 @@ export interface SettingsValues {
   // 网络
   imageQuality: 'low' | 'medium' | 'high';
   wifiOnlyHD: boolean;
+  // 下载
+  downloadWifiOnly: boolean;
+  downloadMaxConcurrent: 1 | 2 | 3;
+  downloadRetryCount: 0 | 1 | 3 | 5;
+  downloadStorage: 'internal' | 'external'; // app-scoped external storage
   // 隐私
   historyEnabled: boolean;
   searchHistoryEnabled: boolean;
@@ -175,6 +180,11 @@ const DEFAULT_SETTINGS: SettingsValues = {
   // 网络
   imageQuality: 'high',
   wifiOnlyHD: false,
+  // 下载
+  downloadWifiOnly: false,
+  downloadMaxConcurrent: 1,
+  downloadRetryCount: 3,
+  downloadStorage: 'internal',
   // 隐私
   historyEnabled: true,
   searchHistoryEnabled: true,

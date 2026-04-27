@@ -7,6 +7,9 @@ export interface VideoSource {
   uri: string;
   headers?: Record<string, string>;
   type?: 'mp4' | 'hls' | 'dash';
+  width?: number;
+  height?: number;
+  backupUrls?: string[];
 }
 
 export interface AudioSource {
@@ -61,6 +64,7 @@ export interface OnPlaybackStateChangedData {
 }
 
 export type ResizeMode = 'contain' | 'cover' | 'stretch';
+export type SurfaceType = 'default' | 'surface' | 'texture';
 
 export interface SubtitleLine {
   from: number;
@@ -70,10 +74,18 @@ export interface SubtitleLine {
 
 export interface Media3PlayerProps {
   // 视频源
-  source: VideoSource;
+  source?: VideoSource | null;
 
   // 独立音频源（用于 DASH 分离音视频）
   audioSource?: AudioSource;
+
+  // 媒体信息（通知/锁屏展示）
+  mediaTitle?: string;
+  mediaArtist?: string;
+  mediaArtwork?: string;
+
+  // 偏好画质 (qn)
+  preferredQuality?: number;
 
   // 播放控制
   paused?: boolean;
@@ -84,6 +96,7 @@ export interface Media3PlayerProps {
 
   // 显示
   resizeMode?: ResizeMode;
+  surfaceType?: SurfaceType;
   style?: StyleProp<ViewStyle>;
 
   // 弹幕
@@ -93,6 +106,11 @@ export interface Media3PlayerProps {
   danmakuScale?: number;
   danmakuArea?: number;
   danmakuSpeed?: number;
+  danmakuDensity?: number;
+  danmakuBlockScroll?: boolean;
+  danmakuBlockTop?: boolean;
+  danmakuBlockBottom?: boolean;
+  danmakuBlockColor?: boolean;
   danmakuAnimating?: boolean; // 全屏动画期间隐藏弹幕
 
   // 字幕
@@ -101,6 +119,7 @@ export interface Media3PlayerProps {
   subtitleScale?: number;
   subtitlePosition?: string;
   subtitleMaxWidth?: number;
+  subtitleFontWeight?: number;
   subtitleAnimating?: boolean; // 全屏动画期间隐藏字幕
 
   // 辉光
@@ -122,6 +141,7 @@ export interface Media3PlayerRef {
   seekTo: (positionMs: number) => Promise<void>;
   getCurrentPosition: () => Promise<number>;
   getDuration: () => Promise<number>;
+  release: () => Promise<void>;
 }
 
 // 获取原生视图
@@ -151,17 +171,26 @@ export const Media3Player = React.forwardRef<Media3PlayerRef, Media3PlayerProps>
         }
         return 0;
       },
+      release: async () => {
+        if (nativeRef.current) {
+          await nativeRef.current.release();
+        }
+      },
     }));
 
     const {
       source,
       audioSource,
+      mediaTitle,
+      mediaArtist,
+      mediaArtwork,
       paused = false,
       volume = 1,
       muted = false,
       repeat = false,
       rate = 1,
       resizeMode = 'contain',
+      surfaceType = 'default',
       style,
       danmakus = [],
       showDanmaku = true,
@@ -169,6 +198,11 @@ export const Media3Player = React.forwardRef<Media3PlayerRef, Media3PlayerProps>
       danmakuScale = 1,
       danmakuArea = 1,
       danmakuSpeed = 1,
+      danmakuDensity = 3,
+      danmakuBlockScroll = false,
+      danmakuBlockTop = false,
+      danmakuBlockBottom = false,
+      danmakuBlockColor = false,
       danmakuAnimating = false,
       subtitles = [],
       showSubtitle = false,
@@ -190,14 +224,20 @@ export const Media3Player = React.forwardRef<Media3PlayerRef, Media3PlayerProps>
 
     // 构建传递给原生层的完整 source
     const nativeSource = React.useMemo(() => {
+      const uri = source?.uri?.trim();
+      if (!uri) return null;
+
       const baseSource: any = {
-        uri: source.uri,
-        headers: source.headers || {},
+        uri,
+        headers: source?.headers || {},
       };
 
-      // 添加视频备用 URL
-      if (source.type === 'dash' && (source as any).backupUrls) {
-        baseSource.backupUrls = (source as any).backupUrls;
+      // 透传额外信息给原生层（用于首帧比例修复/失败重试等）
+      if (source?.type) baseSource.type = source.type;
+      if (typeof source?.width === 'number') baseSource.width = source.width;
+      if (typeof source?.height === 'number') baseSource.height = source.height;
+      if (Array.isArray((source as any)?.backupUrls)) {
+        baseSource.backupUrls = (source as any)?.backupUrls;
       }
 
       // 添加独立音频信息
@@ -207,19 +247,28 @@ export const Media3Player = React.forwardRef<Media3PlayerRef, Media3PlayerProps>
         baseSource.audioBackupUrls = audioSource.backupUrls || [];
       }
 
+      // 透传 DASH 数据（多轨道模式）
+      if ((source as any)?.dashData) {
+        baseSource.dashData = (source as any).dashData;
+      }
+
       return baseSource;
     }, [source, audioSource]);
 
     return (
       <NativeView
         ref={nativeRef}
-        source={nativeSource}
+        source={nativeSource ?? undefined}
+        mediaTitle={mediaTitle}
+        mediaArtist={mediaArtist}
+        mediaArtwork={mediaArtwork}
         paused={paused}
         volume={volume}
         muted={muted}
         repeat={repeat}
         rate={rate}
         resizeMode={resizeMode}
+        surfaceType={surfaceType}
         style={style}
         danmakus={danmakus}
         showDanmaku={showDanmaku}
@@ -227,6 +276,11 @@ export const Media3Player = React.forwardRef<Media3PlayerRef, Media3PlayerProps>
         danmakuScale={danmakuScale}
         danmakuArea={danmakuArea}
         danmakuSpeed={danmakuSpeed}
+        danmakuDensity={danmakuDensity}
+        danmakuBlockScroll={danmakuBlockScroll}
+        danmakuBlockTop={danmakuBlockTop}
+        danmakuBlockBottom={danmakuBlockBottom}
+        danmakuBlockColor={danmakuBlockColor}
         danmakuAnimating={danmakuAnimating}
         subtitles={subtitles}
         showSubtitle={showSubtitle}

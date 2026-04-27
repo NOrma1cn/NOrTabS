@@ -1,6 +1,6 @@
 export type ImageQuality = 'low' | 'medium' | 'high';
 
-type Variant = 'cover' | 'avatar';
+type Variant = 'cover' | 'avatar' | 'article';
 
 function splitQuery(url: string): { base: string; query: string } {
   const idx = url.indexOf('?');
@@ -47,6 +47,11 @@ export function getBiliImageUrlByQuality(
 
   if (variant === 'avatar') {
     return withTransform(normalized, quality === 'medium' ? '@160w_160h_1c.webp' : '@96w_96h_1c.webp');
+  }
+
+  if (variant === 'article') {
+    // Resize without cropping, use higher resolution
+    return withTransform(normalized, quality === 'medium' ? '@1024w_1024h.webp' : '@1280w_1280h.webp');
   }
 
   // cover (16:9-ish)

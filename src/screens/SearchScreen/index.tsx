@@ -1,5 +1,7 @@
-import { FlashList } from '@shopify/flash-list';
 import React, { useCallback, useMemo, useState } from 'react';
+import Reanimated, { 
+  FadeInDown,
+} from 'react-native-reanimated';
 import {
   View,
   StyleSheet,
@@ -8,12 +10,15 @@ import {
   useWindowDimensions,
   ScrollView,
   Pressable,
+  ActivityIndicator,
+  FlatList,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors } from '../../theme/colors';
 import type { RootStackParamList } from '../../navigation/RootNavigator';
+import { useGlobalPlayerActions } from '../../context/GlobalPlayerContext';
 import { VideoCard } from '../../types/video';
 import { useSearchHistory } from '../../context/PreloadCacheContext';
 import { AnimatedSearchBar } from '../../components/AnimatedSearchBar';
@@ -58,9 +63,11 @@ type Navigation = NativeStackNavigationProp<RootStackParamList>;
 const LIST_PAD_H = 24;
 const LIVE_GRID_GAP = 12;
 const LIVE_MIN_CARD_W = 320;
+const ENTER_ANIM_LIMIT = 18;
 
 export default function SearchScreen() {
   const navigation = useNavigation<Navigation>();
+  const { openVideo } = useGlobalPlayerActions();
   const { searchHistory, clearSearchHistory } = useSearchHistory();
   const [isFocused, setIsFocused] = useState(false);
   const { width, height } = useWindowDimensions();
@@ -68,13 +75,31 @@ export default function SearchScreen() {
   const [resultsWidth, setResultsWidth] = useState(0);
 
   const filterState = useFilterState();
-  const { activeTab, setActiveTab, videoOrder, videoDuration, videoTid } = filterState;
+  const {
+    activeTab,
+    setActiveTab,
+    videoOrder,
+    videoDuration,
+    videoTid,
+    userOrder,
+    userOrderSort,
+    userType,
+    liveOrder,
+    articleOrder,
+    articleCategory,
+  } = filterState;
 
   const searchData = useSearchData({
     activeTab,
     videoOrder,
     videoDuration,
     videoTid,
+    userOrder,
+    userOrderSort,
+    userType,
+    liveOrder,
+    articleOrder,
+    articleCategory,
   });
 
   const {
@@ -93,7 +118,9 @@ export default function SearchScreen() {
     defaultSearch,
     handleSubmit,
     searchWithKeyword,
+    handleLoadMore,
     clearSearch,
+    loadingMore,
   } = searchData;
 
   const showEmpty = !searchedKeyword;
@@ -121,8 +148,8 @@ export default function SearchScreen() {
   }, [resultsWidth, liveNumColumns]);
 
   const handlePress = useCallback((video: VideoCard) => {
-    navigation.navigate('VideoDetail', { video });
-  }, [navigation]);
+    openVideo(video);
+  }, [openVideo]);
 
   // 专栏卡片数据
   const articleCards = useMemo(() => transformArticleCards(articleResults), [articleResults]);
@@ -131,12 +158,18 @@ export default function SearchScreen() {
   const mixedData = useMemo(() => buildMixedData(videos, articleResults, topPick, searchedKeyword), [searchedKeyword, topPick, videos, articleResults]);
 
   // 渲染视频项
-  const renderVideoItem = useCallback((video: VideoCard) => (
-    <VideoListItem video={video} onPress={handlePress} />
-  ), [handlePress]);
+  const renderVideoItem = useCallback((video: VideoCard, index: number) => {
+    const node = <VideoListItem video={video} onPress={handlePress} />;
+    if (index >= ENTER_ANIM_LIMIT) return node;
+    return (
+      <Reanimated.View entering={FadeInDown.delay(Math.min(index * 50, 600)).duration(400)}>
+        {node}
+      </Reanimated.View>
+    );
+  }, [handlePress]);
 
   // 渲染番剧项
-  const renderBangumiItem = useCallback(({ item }: { item: any }) => {
+  const renderBangumiItem = useCallback(({ item, index }: { item: any, index: number }) => {
     const kw = searchedKeyword.trim();
     const url = item?.url || item?.goto_url;
     const { ep_id, season_id } = parseBangumiIds(item);
@@ -156,7 +189,7 @@ export default function SearchScreen() {
     const areaText = stripHtml(item?.areas || '');
     const tags = parseTags(item);
 
-    return (
+    const node = (
       <BangumiListItem
         coverUrl={normalizeUrl(item?.cover || item?.pic || '')}
         cornerBadgeText={String(item?.badge || item?.badge_info?.text || '').trim() || undefined}
@@ -172,10 +205,17 @@ export default function SearchScreen() {
         onPressFav={open}
       />
     );
+
+    if (index >= ENTER_ANIM_LIMIT) return node;
+    return (
+      <Reanimated.View entering={FadeInDown.delay(Math.min(index * 50, 600)).duration(400)}>
+        {node}
+      </Reanimated.View>
+    );
   }, [searchedKeyword, navigation]);
 
   // 渲染影视项
-  const renderFtItem = useCallback(({ item }: { item: any }) => {
+  const renderFtItem = useCallback(({ item, index }: { item: any, index: number }) => {
     const kw = searchedKeyword.trim();
     const url = item?.url || item?.goto_url;
     const { ep_id, season_id } = parseBangumiIds(item);
@@ -205,7 +245,7 @@ export default function SearchScreen() {
     const tags = parseTags(item);
     const badge = parseBadge(item);
 
-    return (
+    const node = (
       <MovieListItem
         coverUrl={normalizeUrl(item?.cover || item?.pic || '')}
         badgeText={badge?.text}
@@ -221,10 +261,17 @@ export default function SearchScreen() {
         onPressSecondary={open}
       />
     );
+
+    if (index >= ENTER_ANIM_LIMIT) return node;
+    return (
+      <Reanimated.View entering={FadeInDown.delay(Math.min(index * 50, 600)).duration(400)}>
+        {node}
+      </Reanimated.View>
+    );
   }, [searchedKeyword, navigation]);
 
   // 渲染专栏项（列表模式）
-  const renderArticleItem = useCallback(({ item }: { item: any }) => {
+  const renderArticleItem = useCallback(({ item, index }: { item: any, index: number }) => {
     const kw = searchedKeyword.trim();
     const url = item?.url || item?.goto_url || item?.arcurl || item?.jump_url;
 
@@ -251,7 +298,7 @@ export default function SearchScreen() {
     const like = Number(item?.like ?? item?.likes ?? item?.stat?.like ?? 0) || 0;
     const reply = Number(item?.reply ?? item?.reply_count ?? item?.comment ?? 0) || 0;
 
-    return (
+    const node = (
       <ArticleListItem
         coverUrl={coverUrl || undefined}
         categoryText={stripHtml(item?.category_name || item?.category || '') || undefined}
@@ -265,10 +312,17 @@ export default function SearchScreen() {
         onPress={open}
       />
     );
+
+    if (index >= ENTER_ANIM_LIMIT) return node;
+    return (
+      <Reanimated.View entering={FadeInDown.delay(Math.min(index * 50, 600)).duration(400)}>
+        {node}
+      </Reanimated.View>
+    );
   }, [searchedKeyword, navigation]);
 
   // 渲染用户项
-  const renderUserItem = useCallback(({ item }: { item: any }) => {
+  const renderUserItem = useCallback(({ item, index }: { item: any, index: number }) => {
     const kw = searchedKeyword.trim();
     const mid = parseUserMid(item);
 
@@ -287,7 +341,7 @@ export default function SearchScreen() {
     const likesNum = Number(item?.like_num ?? item?.likes ?? 0) || 0;
     const videosNum = Number(item?.videos ?? item?.archive_count ?? 0) || 0;
 
-    return (
+    const node = (
       <UserListItem
         avatarUrl={normalizeUrl(item?.upic || item?.face || '') || undefined}
         nameHtml={String(item?.uname || item?.name || '')}
@@ -302,10 +356,17 @@ export default function SearchScreen() {
         onPressFollow={open}
       />
     );
+
+    if (index >= ENTER_ANIM_LIMIT) return node;
+    return (
+      <Reanimated.View entering={FadeInDown.delay(Math.min(index * 50, 600)).duration(400)}>
+        {node}
+      </Reanimated.View>
+    );
   }, [searchedKeyword, navigation]);
 
   // 渲染直播项
-  const renderLiveItem = useCallback(({ item }: { item: any }) => {
+  const renderLiveItem = useCallback(({ item, index }: { item: any, index: number }) => {
     const kw = searchedKeyword.trim();
     const roomid = parseLiveRoomId(item);
 
@@ -319,26 +380,33 @@ export default function SearchScreen() {
 
     const onlineNum = Number(item?.online ?? item?.watching ?? 0) || 0;
 
+    const node = (
+      <LiveListItem
+        coverUrl={normalizeUrl(item?.cover || item?.pic || '') || undefined}
+        liveBadgeText="LIVE"
+        viewersText={onlineNum > 0 ? `${formatCount(onlineNum)} 观众` : undefined}
+        avatarUrl={normalizeUrl(item?.face || item?.avatar || '') || undefined}
+        titleHtml={String(item?.title || '')}
+        username={stripHtml(item?.uname || '') || undefined}
+        category={stripHtml(item?.area_name || '') || undefined}
+        onPress={open}
+      />
+    );
+
+    const cellStyle = { width: liveCardWidth, paddingHorizontal: LIVE_GRID_GAP / 2 };
+    if (index >= ENTER_ANIM_LIMIT) return <View style={cellStyle}>{node}</View>;
     return (
-      <View style={{ width: liveCardWidth, paddingHorizontal: LIVE_GRID_GAP / 2 }}>
-        <LiveListItem
-          coverUrl={normalizeUrl(item?.cover || item?.pic || '') || undefined}
-          liveBadgeText="LIVE"
-          viewersText={onlineNum > 0 ? `${formatCount(onlineNum)} 观众` : undefined}
-          avatarUrl={normalizeUrl(item?.face || item?.avatar || '') || undefined}
-          titleHtml={String(item?.title || '')}
-          username={stripHtml(item?.uname || '') || undefined}
-          category={stripHtml(item?.area_name || '') || undefined}
-          onPress={open}
-        />
-      </View>
+      <Reanimated.View entering={FadeInDown.delay(Math.min(index * 50, 600)).duration(400)} style={cellStyle}>
+        {node}
+      </Reanimated.View>
     );
   }, [searchedKeyword, navigation, liveCardWidth]);
 
   // 渲染 TopPick 卡片
-  const renderTopPick = useCallback((kind: 'bangumi' | 'ft' | 'user' | 'video', payload: any) => {
+  const renderTopPick = useCallback((kind: 'bangumi' | 'ft' | 'user' | 'video', payload: any, index: number) => {
     const kw = searchedKeyword.trim();
 
+    let component = null;
     if (kind === 'bangumi') {
       const { ep_id, season_id } = parseBangumiIds(payload);
       const open = () => {
@@ -352,7 +420,7 @@ export default function SearchScreen() {
       const rating = parseScore(payload);
       const tags = parseTags(payload);
 
-      return (
+      component = (
         <BangumiCard
           title={stripHtml(payload?.title || payload?.name || '')}
           coverUrl={normalizeUrl(payload?.cover || '')}
@@ -364,9 +432,7 @@ export default function SearchScreen() {
           onPressFollow={open}
         />
       );
-    }
-
-    if (kind === 'ft') {
+    } else if (kind === 'ft') {
       const { ep_id, season_id } = parseBangumiIds(payload);
       const open = () => {
         if (ep_id || season_id) {
@@ -379,7 +445,7 @@ export default function SearchScreen() {
       const score = parseScore(payload);
       const tags = parseTags(payload);
 
-      return (
+      component = (
         <MovieCard
           title={stripHtml(payload?.title || payload?.name || '')}
           coverUrl={normalizeUrl(payload?.cover || '')}
@@ -391,9 +457,7 @@ export default function SearchScreen() {
           onPressFav={open}
         />
       );
-    }
-
-    if (kind === 'user') {
+    } else if (kind === 'user') {
       const mid = parseUserMid(payload);
       const open = () => {
         if (Number.isFinite(mid) && mid > 0) {
@@ -406,7 +470,7 @@ export default function SearchScreen() {
       const fansText = String(payload?.fans || '').trim();
       const videosText = String(payload?.videos || '').trim();
 
-      return (
+      component = (
         <UserCard
           name={stripHtml(payload?.uname || payload?.name || '')}
           avatarUrl={normalizeUrl(payload?.upic || payload?.face || '')}
@@ -420,17 +484,27 @@ export default function SearchScreen() {
       );
     }
 
-    return null;
+    if (!component) return null;
+
+    if (index >= ENTER_ANIM_LIMIT) return component;
+    return (
+      <Reanimated.View entering={FadeInDown.delay(Math.min(index * 50, 600)).duration(400)}>
+        {component}
+      </Reanimated.View>
+    );
   }, [searchedKeyword, navigation]);
 
   // 渲染精选专栏横向滚动区
-  const renderShelf = useCallback(() => {
+  const renderShelf = useCallback((index: number) => {
     const onPressMore = () => {
       setActiveTab('article');
     };
 
     return (
-      <View style={styles.shelfSection}>
+      <Reanimated.View 
+        entering={FadeInDown.delay(Math.min(index * 50, 600)).duration(400)}
+        style={styles.shelfSection}
+      >
         <View style={styles.shelfHeader}>
           <View style={styles.shelfHeaderLeft}>
             <MaterialCommunityIcons name="file-document-outline" size={22} color={colors.textPrimary} />
@@ -444,7 +518,7 @@ export default function SearchScreen() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.shelfScrollContent}
           >
-            {articleCards.map((a) => {
+            {articleCards.map((a, idx) => {
               const handleArticlePress = () => {
                 if (Number.isFinite(a.cvId) && a.cvId > 0) {
                   navigation.push('Article', { cvId: a.cvId });
@@ -488,15 +562,15 @@ export default function SearchScreen() {
             <MaterialCommunityIcons name="chevron-right" size={26} color={colors.textSecondary} />
           </Pressable>
         </View>
-      </View>
+      </Reanimated.View>
     );
   }, [articleCards, navigation, setActiveTab]);
 
   // 渲染混合项（视频 tab）
-  const renderMixedItem = useCallback(({ item }: { item: MixedItem }) => {
-    if (item.type === 'topPick') return renderTopPick(item.kind, item.payload);
-    if (item.type === 'shelf') return renderShelf();
-    return renderVideoItem(item.video);
+  const renderMixedItem = useCallback(({ item, index }: { item: MixedItem, index: number }) => {
+    if (item.type === 'topPick') return renderTopPick(item.kind, item.payload, index);
+    if (item.type === 'shelf') return renderShelf(index);
+    return renderVideoItem(item.video, index);
   }, [renderTopPick, renderShelf, renderVideoItem]);
 
   // keyExtractor
@@ -586,17 +660,30 @@ export default function SearchScreen() {
             if (typeof w === 'number' && Number.isFinite(w) && w > 0) setResultsWidth(w);
           }}
         >
-          <FlashList
+          <FlatList
             key={activeTab === 'live' ? `live_${liveNumColumns}` : 'list'}
             data={currentData as any}
             keyExtractor={keyExtractor}
             renderItem={renderItem as any}
             numColumns={activeTab === 'live' ? liveNumColumns : 1}
             contentContainerStyle={styles.listContent}
+            removeClippedSubviews
+            windowSize={7}
+            maxToRenderPerBatch={10}
+            initialNumToRender={10}
+            updateCellsBatchingPeriod={50}
             refreshing={loading}
             onRefresh={handleSubmit}
+            onEndReached={handleLoadMore}
             onEndReachedThreshold={0.5}
             extraData={activeTab}
+            ListFooterComponent={
+              loadingMore ? (
+                <View style={{ paddingVertical: 20 }}>
+                  <ActivityIndicator color={colors.accent} />
+                </View>
+              ) : null
+            }
             ListEmptyComponent={
               !loading ? (
                 <View style={styles.emptyResultContainer}>

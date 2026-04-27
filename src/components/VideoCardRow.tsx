@@ -4,6 +4,7 @@ import { VideoCard } from '../types/video';
 import { colors } from '../theme/colors';
 import SmartImage from '@components/SmartImage';
 import { useReducedMotionFlag } from '../utils/motion';
+import { useResponsive } from '../utils/responsive';
 
 interface Props {
   video: VideoCard;
@@ -11,32 +12,33 @@ interface Props {
 }
 
 export default function VideoCardRow({ video, onPress }: Props) {
-  const scale = useRef(new Animated.Value(1)).current;
+  const { moderateScale } = useResponsive();
+  const scaleAnim = useRef(new Animated.Value(1)).current;
   const reduceMotion = useReducedMotionFlag();
 
   const handlePressIn = () => {
     if (reduceMotion) {
-      scale.setValue(1);
+      scaleAnim.setValue(1);
       return;
     }
-    Animated.spring(scale, {
-      toValue: 0.97,
+    Animated.spring(scaleAnim, {
+      toValue: 0.98,
       useNativeDriver: true,
       speed: 20,
-      bounciness: 6,
+      bounciness: 4,
     }).start();
   };
 
   const handlePressOut = () => {
     if (reduceMotion) {
-      scale.setValue(1);
+      scaleAnim.setValue(1);
       return;
     }
-    Animated.spring(scale, {
+    Animated.spring(scaleAnim, {
       toValue: 1,
       useNativeDriver: true,
       speed: 20,
-      bounciness: 6,
+      bounciness: 4,
     }).start();
   };
 
@@ -44,20 +46,37 @@ export default function VideoCardRow({ video, onPress }: Props) {
     onPress(video);
   };
 
+  const responsiveStyles = {
+    thumbnailWidth: moderateScale(260, 0.4),
+    titleFontSize: moderateScale(16, 0.3),
+    metaFontSize: moderateScale(13, 0.3),
+    paddingHorizontal: moderateScale(16, 0.4),
+    paddingVertical: moderateScale(12, 0.4),
+  };
+
   return (
-    <Animated.View style={[styles.card, { transform: [{ scale }] }]}> 
-      <Pressable android_ripple={{ color: 'rgba(255,255,255,0.06)' }} onPressIn={handlePressIn} onPressOut={handlePressOut} onPress={handlePress} style={styles.pressable}>
-        <View style={styles.thumbnailContainer}>
+    <Animated.View style={[styles.card, { transform: [{ scale: scaleAnim }] }]}> 
+      <Pressable 
+        android_ripple={{ color: 'rgba(255,255,255,0.06)' }} 
+        onPressIn={handlePressIn} 
+        onPressOut={handlePressOut} 
+        onPress={handlePress} 
+        style={styles.pressable}
+      >
+        <View style={[styles.thumbnailContainer, { width: responsiveStyles.thumbnailWidth }]}>
           <SmartImage uri={video.cover} variant="cover" style={styles.thumbnail} resizeMode="cover" />
           <View style={styles.durationPill}>
             <Text style={styles.durationText}>{formatDuration(video.duration)}</Text>
           </View>
         </View>
-        <View style={styles.infoContainer}>
-          <Text style={styles.title} numberOfLines={2}>
+        <View style={[styles.infoContainer, { 
+          paddingHorizontal: responsiveStyles.paddingHorizontal,
+          paddingVertical: responsiveStyles.paddingVertical 
+        }]}>
+          <Text style={[styles.title, { fontSize: responsiveStyles.titleFontSize }]} numberOfLines={2}>
             {video.title}
           </Text>
-          <Text style={styles.meta} numberOfLines={1}>
+          <Text style={[styles.meta, { fontSize: responsiveStyles.metaFontSize }]} numberOfLines={1}>
             {video.upName} · {formatCount(video.play)}播放 · {formatCount(video.danmaku)}弹幕
           </Text>
           {video.tag ? (
@@ -92,68 +111,125 @@ function formatCount(value: number): string {
 }
 
 const styles = StyleSheet.create({
+
   card: {
+
     marginVertical: 8,
+
     borderRadius: 20,
+
     overflow: 'hidden',
+
     backgroundColor: colors.surface,
+
     borderWidth: 1,
+
     borderColor: colors.borderSoft,
+
   },
+
   pressable: {
+
     flexDirection: 'row',
+
   },
+
   thumbnailContainer: {
-    width: 260,
+
+    // width handled inline
+
     aspectRatio: 16 / 9,
+
     borderTopLeftRadius: 20,
+
     borderBottomLeftRadius: 20,
+
     overflow: 'hidden',
+
     backgroundColor: '#000',
+
   },
+
   thumbnail: {
+
     width: '100%',
+
     height: '100%',
+
   },
+
   durationPill: {
+
     position: 'absolute',
+
     right: 8,
+
     bottom: 8,
+
     paddingHorizontal: 8,
+
     paddingVertical: 3,
+
     borderRadius: 999,
+
     backgroundColor: 'rgba(0,0,0,0.7)',
+
   },
+
   durationText: {
+
     fontSize: 12,
+
     color: '#fff',
+
   },
+
   infoContainer: {
+
     flex: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+
     justifyContent: 'center',
+
   },
+
   title: {
-    fontSize: 16,
+
     fontWeight: '600',
+
     color: colors.textPrimary,
+
     marginBottom: 6,
+
   },
+
   meta: {
-    fontSize: 13,
+
     color: colors.textSecondary,
+
     marginBottom: 6,
+
   },
+
   tagPill: {
+
     alignSelf: 'flex-start',
+
     paddingHorizontal: 10,
+
     paddingVertical: 4,
+
     borderRadius: 999,
+
     backgroundColor: colors.accentSoft,
+
   },
+
   tagText: {
+
     fontSize: 12,
+
     color: colors.accent,
+
   },
+
 });

@@ -1,8 +1,8 @@
-diff --git a/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java b/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java
---- a/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java
-+++ b/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java
-@@ -728,12 +728,19 @@ public class ReactExoplayerView extends FrameLayout implements
-         DefaultRenderersFactory renderersFactory =
+﻿diff --git a/node_modules/react-native-video/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java b/node_modules/react-native-video/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java
+index 539ecfd..f8967fc 100644
+--- a/node_modules/react-native-video/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java
++++ b/node_modules/react-native-video/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java
+@@ -729,7 +729,9 @@ public class ReactExoplayerView extends FrameLayout implements
                  new DefaultRenderersFactory(getContext())
                          .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
                          .setEnableDecoderFallback(true)
@@ -10,15 +10,14 @@ diff --git a/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.j
 +                        .forceEnableMediaCodecAsynchronousQueueing()
 +                        .setEnableAudioFloatOutput(false)
 +                        .setEnableAudioTrackPlaybackParams(true);
-
-         player = new ExoPlayer.Builder(getContext(), renderersFactory)
-                 .setTrackSelector(self.trackSelector)
+ 
+         DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(mediaDataSourceFactory);
+         if (useCache && !disableCache) {
+@@ -743,6 +745,7 @@ public class ReactExoplayerView extends FrameLayout implements
                  .setBandwidthMeter(bandwidthMeter)
                  .setLoadControl(loadControl)
                  .setMediaSourceFactory(mediaSourceFactory)
 +                .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
                  .build();
-+
-+        // 尝试将播放器设置为后台调度模式，解耦视频渲染和 UI 线程
-+        player.experimentalSetOffloadSchedulingEnabled(true);
          ReactNativeVideoManager.Companion.getInstance().onInstanceCreated(instanceId, player);
+         refreshDebugState();

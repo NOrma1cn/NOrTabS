@@ -2,18 +2,17 @@ import React, { useRef, useEffect } from 'react';
 import { View, TextInput, StyleSheet, Animated, TextInputProps, Pressable } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useReducedMotionFlag } from '../utils/motion';
+import { useResponsive } from '../utils/responsive';
 
 interface AnimatedSearchBarProps extends Omit<TextInputProps, 'style'> {
   value: string;
   onChangeText: (text: string) => void;
   isFocused?: boolean;
-  onFocus?: () => void;
-  onBlur?: () => void;
   onClear?: () => void;
 }
 
 export const AnimatedSearchBar: React.FC<AnimatedSearchBarProps> = ({
-  value,
+  value = '',
   onChangeText,
   isFocused = false,
   onFocus,
@@ -22,6 +21,7 @@ export const AnimatedSearchBar: React.FC<AnimatedSearchBarProps> = ({
   placeholder = '搜索视频、番剧、UP主…',
   ...props
 }) => {
+  const { vw, moderateScale } = useResponsive();
   const focusAnim = useRef(new Animated.Value(0)).current;
   const reduceMotion = useReducedMotionFlag();
 
@@ -50,15 +50,22 @@ export const AnimatedSearchBar: React.FC<AnimatedSearchBarProps> = ({
     outputRange: ['rgba(255,255,255,0.03)', 'rgba(251,114,153,0.08)'],
   });
 
+  // Moderate widths: base around 320-400 but scale slightly
+  const baseWidth = moderateScale(320, 0.3);
+  const focusedWidth = moderateScale(420, 0.3);
+  
   const width = focusAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [320, 400],
+    outputRange: [baseWidth, focusedWidth],
   });
 
   const handleClear = () => {
     onChangeText('');
     onClear?.();
   };
+
+  const iconSize = moderateScale(20);
+  const fontSize = moderateScale(15, 0.3);
 
   return (
     <Animated.View
@@ -68,6 +75,8 @@ export const AnimatedSearchBar: React.FC<AnimatedSearchBarProps> = ({
           borderColor,
           backgroundColor,
           width,
+          height: moderateScale(48, 0.4),
+          paddingHorizontal: moderateScale(18, 0.4),
         },
       ]}
     >
@@ -75,19 +84,19 @@ export const AnimatedSearchBar: React.FC<AnimatedSearchBarProps> = ({
         <Pressable onPress={handleClear} hitSlop={8}>
           <MaterialCommunityIcons
             name="close"
-            size={20}
+            size={iconSize}
             color="rgba(255,255,255,0.5)"
           />
         </Pressable>
       ) : (
         <MaterialCommunityIcons
           name="magnify"
-          size={20}
+          size={iconSize}
           color={isFocused ? '#FB7299' : 'rgba(255,255,255,0.35)'}
         />
       )}
       <TextInput
-        style={styles.input}
+        style={[styles.input, { fontSize }]}
         placeholder={placeholder}
         placeholderTextColor="rgba(255,255,255,0.35)"
         value={value}
@@ -96,7 +105,7 @@ export const AnimatedSearchBar: React.FC<AnimatedSearchBarProps> = ({
         onBlur={onBlur}
         {...props}
       />
-      {isFocused && !hasContent && <View style={styles.cursorPoint} />}
+      {isFocused && !hasContent && <View style={[styles.cursorPoint, { height: fontSize + 4 }]} />}
     </Animated.View>
   );
 };

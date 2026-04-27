@@ -21,6 +21,7 @@ import {
   checkWbiNeedsRefresh,
   refreshWbiKey,
   performCookieRefresh,
+  checkLogin,
 } from '../api/bilibili';
 
 const { width } = Dimensions.get('window');
@@ -126,11 +127,30 @@ export default function SplashScreen() {
           break;
 
         case 'refresh_failed':
-          console.log('[Splash] Cookie refresh failed, credentials cleared');
+          console.log('[Splash] Cookie refresh failed, trying existing login state...');
           setOffline(false);
           setOfflineMode(false);
-          setAuthInfo({ isLogin: false });
-          updateProgress(80, '登录已失效');
+          updateProgress(75, '刷新失败，尝试读取登录态...');
+          try {
+            const userInfo = await checkLogin();
+            console.log('[Splash] User info fetched after refresh_failed:', JSON.stringify(userInfo));
+            if (userInfo?.isLogin) {
+              setAuthInfo({
+                isLogin: true,
+                uname: userInfo.uname,
+                mid: userInfo.mid,
+                face: userInfo.face,
+              });
+              updateProgress(80, '登录有效');
+            } else {
+              setAuthInfo({ isLogin: false });
+              updateProgress(80, '未登录');
+            }
+          } catch (e) {
+            console.warn('[Splash] Failed to fetch user info after refresh_failed:', e);
+            setAuthInfo({ isLogin: false });
+            updateProgress(80, '未登录');
+          }
           break;
 
         case 'not_logged_in':
@@ -143,11 +163,25 @@ export default function SplashScreen() {
 
         case 'not_needed':
         case 'success':
-          console.log('[Splash] Login valid, will fetch user info');
+          console.log('[Splash] Login valid, fetching user info...');
           setOffline(false);
           setOfflineMode(false);
-          setAuthInfo({ isLogin: true });
-          updateProgress(80, '登录有效');
+          updateProgress(75, '获取用户信息...');
+          try {
+            const userInfo = await checkLogin();
+            console.log('[Splash] User info fetched:', JSON.stringify(userInfo));
+            setAuthInfo({
+              isLogin: !!userInfo.isLogin,
+              uname: userInfo.uname,
+              mid: userInfo.mid,
+              face: userInfo.face,
+            });
+            updateProgress(80, '登录有效');
+          } catch (e) {
+            console.warn('[Splash] Failed to fetch user info:', e);
+            setAuthInfo({ isLogin: true });
+            updateProgress(80, '登录有效');
+          }
           break;
       }
 

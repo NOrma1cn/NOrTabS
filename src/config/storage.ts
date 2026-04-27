@@ -17,6 +17,7 @@ export const Keys = {
   emojiMap: 'bili_emoji_map_v1',
   emojiMapTs: 'bili_emoji_map_v1_ts',
   playerCache: 'player_preload_cache',
+  downloads: 'downloads_v1',
 };
 
 export function getString(key: string): string | undefined {

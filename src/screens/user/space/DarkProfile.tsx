@@ -56,6 +56,9 @@ export interface DarkProfileProps {
   // 用户信息
   profile: UserSpaceInfo | null;
   relation: UserRelationStat | null;
+  isFollowing?: boolean;
+  isMutual?: boolean;
+  followPending?: boolean;
 
   // 视频数据
   pinnedVideo?: VideoCard | null;
@@ -134,6 +137,9 @@ function toVideo(card: VideoCard): Video {
 const DarkProfile: React.FC<DarkProfileProps> = ({
   profile,
   relation,
+  isFollowing: propIsFollowing,
+  isMutual: propIsMutual,
+  followPending = false,
   pinnedVideo,
   recentVideos,
   masterpieceVideos,
@@ -245,6 +251,37 @@ const DarkProfile: React.FC<DarkProfileProps> = ({
   const fans = formatCount(relation?.follower);
   const following = formatCount(relation?.following);
   const totalLikes = relation?.likes ? formatCount(relation.likes) : '-';
+  const isFollowing = !!propIsFollowing;
+  const isMutual = !!propIsMutual;
+
+  const renderFollowButton = useCallback(
+    (variant: 'default' | 'narrow' = 'default') => {
+      const btnStyle = [
+        styles.followBtn,
+        variant === 'narrow' && styles.followBtnNarrow,
+        isFollowing && styles.followBtnFollowing,
+        followPending && styles.followBtnDisabled,
+      ];
+      const textStyle = [styles.followBtnText, isFollowing && styles.followBtnTextFollowing];
+      const spinnerColor = isFollowing ? DARK_COLORS.textMain : '#FFF';
+      const label = isFollowing ? (isMutual ? '互相关注' : '已关注') : '+ 关注';
+
+      return (
+        <Pressable
+          style={btnStyle}
+          onPress={onPressFollow}
+          disabled={followPending}
+        >
+          {followPending ? (
+            <ActivityIndicator size="small" color={spinnerColor} />
+          ) : (
+            <Text style={textStyle}>{label}</Text>
+          )}
+        </Pressable>
+      );
+    },
+    [followPending, isFollowing, isMutual, onPressFollow]
+  );
 
   return (
     <View style={styles.container}>
@@ -309,9 +346,7 @@ const DarkProfile: React.FC<DarkProfileProps> = ({
 
             {/* 操作按钮 */}
             <View style={styles.actionRow}>
-              <Pressable style={styles.followBtn} onPress={onPressFollow}>
-                <Text style={styles.followBtnText}>+ 关注</Text>
-              </Pressable>
+              {renderFollowButton('default')}
               <Pressable style={styles.msgBtn} onPress={onPressMessage}>
                 <MaterialCommunityIcons name="email-outline" size={20} color={DARK_COLORS.textMain} />
               </Pressable>
@@ -365,7 +400,7 @@ const DarkProfile: React.FC<DarkProfileProps> = ({
           <Animated.ScrollView
             ref={outerScrollRef}
             showsVerticalScrollIndicator={false}
-            stickyHeaderIndices={[1]}
+            stickyHeaderIndices={isNarrow ? [2] : [1]}
             onScroll={Animated.event(
               [{ nativeEvent: { contentOffset: { y: scrollY } } }],
               { useNativeDriver: true }
@@ -374,6 +409,57 @@ const DarkProfile: React.FC<DarkProfileProps> = ({
           >
             {/* 第一部分：透明占位 + Banner */}
             <View style={{ height: BANNER_HEIGHT - 20 }} />
+
+            {/* 窄屏：补一个顶部个人信息卡片（否则没有关注入口） */}
+            {isNarrow && (
+              <View style={styles.narrowProfileCard}>
+                <View style={styles.narrowHeaderRow}>
+                  <View style={styles.narrowAvatarWrapper}>
+                    {profile?.face ? (
+                      <SmartImage uri={profile.face} variant="cover" style={styles.narrowAvatarImg} />
+                    ) : (
+                      <View style={[styles.narrowAvatarImg, styles.avatarPlaceholder]}>
+                        <MaterialCommunityIcons name="account" size={28} color={DARK_COLORS.textMuted} />
+                      </View>
+                    )}
+                  </View>
+                  <View style={styles.narrowNameCol}>
+                    <Text style={styles.narrowUserName} numberOfLines={1}>
+                      {userName}
+                    </Text>
+                    <Text style={styles.narrowUidText} numberOfLines={1}>
+                      {uidText}
+                    </Text>
+                  </View>
+                  {renderFollowButton('narrow')}
+                </View>
+
+                <View style={styles.narrowStatsRow}>
+                  <View style={styles.statItem}>
+                    <Text style={styles.statNum}>{fans}</Text>
+                    <Text style={styles.statLab}>粉丝</Text>
+                  </View>
+                  <View style={styles.statItem}>
+                    <Text style={styles.statNum}>{following}</Text>
+                    <Text style={styles.statLab}>关注</Text>
+                  </View>
+                  <View style={styles.statItem}>
+                    <Text style={styles.statNum}>{totalLikes}</Text>
+                    <Text style={styles.statLab}>获赞</Text>
+                  </View>
+                </View>
+
+                {signText ? (
+                  <Text style={styles.narrowSignText} numberOfLines={2}>
+                    {signText}
+                  </Text>
+                ) : (
+                  <Text style={styles.narrowSignText} numberOfLines={2}>
+                    这个用户很懒，什么都没留下~
+                  </Text>
+                )}
+              </View>
+            )}
 
             {/* 第二部分：TabBar (自然吸顶) */}
             <View style={styles.stickyHeaderContainer}>
@@ -702,6 +788,19 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   followBtnText: { color: '#FFF', fontWeight: 'bold', fontSize: 15 },
+  followBtnFollowing: {
+    backgroundColor: DARK_COLORS.card,
+    borderWidth: 1,
+    borderColor: DARK_COLORS.border,
+  },
+  followBtnTextFollowing: { color: DARK_COLORS.textMain },
+  followBtnDisabled: { opacity: 0.6 },
+  followBtnNarrow: {
+    flex: 0,
+    width: 108,
+    height: 36,
+    borderRadius: 12,
+  },
   msgBtn: {
     width: 46,
     height: 46,
@@ -725,6 +824,45 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     overflow: 'hidden',
     position: 'relative',
+  },
+  narrowProfileCard: {
+    marginHorizontal: 14,
+    marginBottom: 12,
+    backgroundColor: DARK_COLORS.surface,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: DARK_COLORS.border,
+    overflow: 'hidden',
+  },
+  narrowHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    gap: 12,
+  },
+  narrowAvatarWrapper: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: DARK_COLORS.card,
+    padding: 2,
+  },
+  narrowAvatarImg: { width: '100%', height: '100%', borderRadius: 27 },
+  narrowNameCol: { flex: 1, minWidth: 0 },
+  narrowUserName: { fontSize: 16, fontWeight: 'bold', color: DARK_COLORS.textMain },
+  narrowUidText: { fontSize: 11, color: DARK_COLORS.textMuted, marginTop: 3 },
+  narrowStatsRow: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    borderColor: DARK_COLORS.border,
+    paddingVertical: 12,
+  },
+  narrowSignText: {
+    fontSize: 12,
+    color: DARK_COLORS.textSec,
+    paddingHorizontal: 14,
+    paddingBottom: 12,
+    lineHeight: 18,
   },
   bannerWrapper: {
     position: 'absolute',

@@ -8,3 +8,4 @@ export { SubtitlePanel } from './SubtitlePanel';
 export { ExperimentalPanel, ExperimentalPreviewPanel, ExperimentalDeveloperPanel } from './ExperimentalPanel';
 export { AccountPanel } from './AccountPanel';
 export { AboutPanel } from './AboutPanel';
+export { DownloadPanel } from './DownloadPanel';

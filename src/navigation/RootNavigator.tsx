@@ -7,13 +7,15 @@ import { VideoCard } from '../types/video';
 import { useTheme } from '../theme/ThemeContext';
 import SplashScreen from '../screens/SplashScreen';
 import MainScreen from '../screens/MainScreen';
-import LoginScreen from '../screens/LoginScreen';
-import { VideoDetailScreen } from '../screens/VideoDetail';
+import LoginScreen from '../screens/LoginScreenV2';
 import { LiveRoomScreen } from '../screens/LiveRoom/LiveRoomScreen';
 import ArticleScreen from '../screens/ArticleScreen';
 import UserSpaceScreen from '../screens/UserSpaceScreen';
 import BangumiDetailScreen from '../screens/BangumiDetailScreen';
-import TestPad from '../../TestPad';
+import TestPad from '../screens/TestPadScreen';
+import { GlobalPlayerProvider } from '../context/GlobalPlayerContext';
+import { GlobalVideoPage } from '../components/player/GlobalVideoPage';
+import { navigationRef } from './navigationRef';
 
 export type SourceLayout = {
   x: number;
@@ -26,7 +28,9 @@ export type RootStackParamList = {
   Splash: undefined;
   Main: undefined;
   TestPad: undefined;
-  VideoDetail: { video: VideoCard; sourceLayout?: SourceLayout };
+  // VideoDetail is removed from stack, but we might keep it in types temporarily 
+  // if we want to avoid mass TS errors before fixing call sites. 
+  // However, removing it forces us to fix them. Let's remove it.
   LiveRoom: { roomid: number };
   Article: { cvId: number };
   UserSpace: { mid: number };
@@ -55,32 +59,39 @@ export default function RootNavigator() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <NavigationContainer theme={navigationTheme}>
-        <RootStack.Navigator
-          initialRouteName="Splash"
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: colors.background },
-            animation: 'fade',
-          }}
-        >
-          <RootStack.Screen
-            name="Splash"
-            component={SplashScreen}
-            options={{ animation: 'none' }}
-          />
-          <RootStack.Screen name="Main" component={MainScreen} />
-          <RootStack.Screen name="TestPad" component={TestPad} />
-          <RootStack.Screen
-            name="VideoDetail"
-            component={VideoDetailScreen}
-          />
-          <RootStack.Screen name="LiveRoom" component={LiveRoomScreen} />
-          <RootStack.Screen name="Article" component={ArticleScreen} />
-          <RootStack.Screen name="UserSpace" component={UserSpaceScreen} />
-          <RootStack.Screen name="BangumiDetail" component={BangumiDetailScreen} />
-          <RootStack.Screen name="Account" component={LoginScreen} />
-        </RootStack.Navigator>
+      <NavigationContainer ref={navigationRef} theme={navigationTheme}>
+        <GlobalPlayerProvider>
+          <RootStack.Navigator
+            initialRouteName="Splash"
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: colors.background },
+              animation: 'fade',
+            }}
+          >
+            <RootStack.Screen
+              name="Splash"
+              component={SplashScreen}
+              options={{ animation: 'none' }}
+            />
+            <RootStack.Screen name="Main" component={MainScreen} />
+            <RootStack.Screen
+              name="TestPad"
+              component={TestPad}
+              options={{
+                presentation: 'fullScreenModal',
+                animation: 'none',
+                gestureEnabled: false,
+              }}
+            />
+            <RootStack.Screen name="LiveRoom" component={LiveRoomScreen} />
+            <RootStack.Screen name="Article" component={ArticleScreen} />
+            <RootStack.Screen name="UserSpace" component={UserSpaceScreen} />
+            <RootStack.Screen name="BangumiDetail" component={BangumiDetailScreen} />
+            <RootStack.Screen name="Account" component={LoginScreen} />
+          </RootStack.Navigator>
+          <GlobalVideoPage />
+        </GlobalPlayerProvider>
       </NavigationContainer>
     </View>
   );

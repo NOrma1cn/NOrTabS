@@ -1,21 +1,41 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { Keyboard, InteractionManager } from 'react-native';
 import { searchByType, searchVideos, getSearchHotwords, getSearchDefault } from '../../../api/bilibili';
 import { VideoCard } from '../../../types/video';
 import { useCachedSearchData, useSearchHistory } from '../../../context/PreloadCacheContext';
+import type {
+  FilterTab,
+  VideoOrder,
+  VideoDuration,
+  VideoTid,
+  UserOrder,
+  UserOrderSort,
+  UserType,
+  LiveOrder,
+  ArticleOrder,
+  ArticleCategory,
+} from './useFilterState';
 
 type HotSearchItem = any;
 type DefaultSearch = any;
-
-export type FilterTab = 'video' | 'bangumi' | 'ft' | 'live' | 'article' | 'user';
 
 export type TopPick = { kind: 'bangumi' | 'ft' | 'user' | 'video'; payload: any } | null;
 
 export interface UseSearchDataParams {
   activeTab: FilterTab;
-  videoOrder: 'totalrank' | 'click' | 'pubdate' | 'dm' | 'stow' | 'scores';
-  videoDuration: 0 | 1 | 2 | 3 | 4;
-  videoTid: 0 | 1 | 4 | 36 | 188;
+  // 视频筛选
+  videoOrder: VideoOrder;
+  videoDuration: VideoDuration;
+  videoTid: VideoTid;
+  // 用户筛选
+  userOrder: UserOrder;
+  userOrderSort: UserOrderSort;
+  userType: UserType;
+  // 直播筛选
+  liveOrder: LiveOrder;
+  // 专栏筛选
+  articleOrder: ArticleOrder;
+  articleCategory: ArticleCategory;
 }
 
 export interface UseSearchDataReturn {
@@ -34,7 +54,9 @@ export interface UseSearchDataReturn {
   defaultSearch: DefaultSearch | null;
   handleSubmit: () => Promise<void>;
   searchWithKeyword: (keyword: string) => Promise<void>;
+  handleLoadMore: () => Promise<void>;
   clearSearch: () => void;
+  loadingMore: boolean;
 }
 
 export const useSearchData = ({
@@ -42,6 +64,12 @@ export const useSearchData = ({
   videoOrder,
   videoDuration,
   videoTid,
+  userOrder,
+  userOrderSort,
+  userType,
+  liveOrder,
+  articleOrder,
+  articleCategory,
 }: UseSearchDataParams): UseSearchDataReturn => {
   const { hotwords: cachedHotwords, defaultSearch: cachedDefault, isCached } = useCachedSearchData();
   const { addSearchHistory } = useSearchHistory();
@@ -56,8 +84,26 @@ export const useSearchData = ({
   const [liveResults, setLiveResults] = useState<any[]>([]);
   const [topPick, setTopPick] = useState<TopPick>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [hotSearchList, setHotSearchList] = useState<HotSearchItem[]>([]);
   const [defaultSearch, setDefaultSearch] = useState<DefaultSearch | null>(null);
+
+  const [pages, setPages] = useState<Record<FilterTab, number>>({
+    video: 1,
+    bangumi: 1,
+    ft: 1,
+    article: 1,
+    user: 1,
+    live: 1,
+  });
+  const [hasMore, setHasMore] = useState<Record<FilterTab, boolean>>({
+    video: true,
+    bangumi: true,
+    ft: true,
+    article: true,
+    user: true,
+    live: true,
+  });
 
   useEffect(() => {
     if (isCached && cachedHotwords && cachedDefault) {
@@ -85,18 +131,51 @@ export const useSearchData = ({
   }, [isCached, cachedHotwords, cachedDefault]);
 
   const loadResults = useCallback(async (value: string) => {
+    setPages({
+      video: 1,
+      bangumi: 1,
+      ft: 1,
+      article: 1,
+      user: 1,
+      live: 1,
+    });
+    setHasMore({
+      video: true,
+      bangumi: true,
+      ft: true,
+      article: true,
+      user: true,
+      live: true,
+    });
+
     // 并行请求所有类型的数据
     const allSearches = await Promise.allSettled([
       searchVideos(value, {
         order: videoOrder,
         duration: videoDuration,
         tids: videoTid > 0 ? videoTid : undefined,
+        page: 1,
       }),
       searchByType<any>(value, { searchType: 'media_bangumi', page: 1 }),
       searchByType<any>(value, { searchType: 'media_ft', page: 1 }),
-      searchByType<any>(value, { searchType: 'article', page: 1 }),
-      searchByType<any>(value, { searchType: 'bili_user', page: 1 }),
-      searchByType<any>(value, { searchType: 'live_room', page: 1 }),
+      searchByType<any>(value, {
+        searchType: 'article',
+        page: 1,
+        order: articleOrder,
+        category_id: articleCategory > 0 ? articleCategory : undefined,
+      }),
+      searchByType<any>(value, {
+        searchType: 'bili_user',
+        page: 1,
+        order: userOrder || undefined,
+        order_sort: userOrderSort,
+        user_type: userType > 0 ? userType : undefined,
+      }),
+      searchByType<any>(value, {
+        searchType: 'live_room',
+        page: 1,
+        order: liveOrder,
+      }),
     ]);
 
     const videoCards = allSearches[0].status === 'fulfilled' ? allSearches[0].value : [];
@@ -122,7 +201,55 @@ export const useSearchData = ({
     setTopPick(pick);
 
     setLoading(false);
-  }, [videoOrder, videoDuration, videoTid]);
+  }, [videoOrder, videoDuration, videoTid, userOrder, userOrderSort, userType, liveOrder, articleOrder, articleCategory]);
+
+  // 监听当前 tab 对应的筛选条件变化，自动重新搜索
+  const filterDepsRef = useRef({
+    videoOrder, videoDuration, videoTid,
+    userOrder, userOrderSort, userType,
+    liveOrder,
+    articleOrder, articleCategory,
+  });
+
+  useEffect(() => {
+    // 没有搜索关键词时不触发
+    if (!searchedKeyword) return;
+
+    const prev = filterDepsRef.current;
+    let shouldRefresh = false;
+
+    // 根据当前 tab 检查对应的筛选条件是否变化
+    if (activeTab === 'video') {
+      if (prev.videoOrder !== videoOrder || prev.videoDuration !== videoDuration || prev.videoTid !== videoTid) {
+        shouldRefresh = true;
+      }
+    } else if (activeTab === 'user') {
+      if (prev.userOrder !== userOrder || prev.userOrderSort !== userOrderSort || prev.userType !== userType) {
+        shouldRefresh = true;
+      }
+    } else if (activeTab === 'live') {
+      if (prev.liveOrder !== liveOrder) {
+        shouldRefresh = true;
+      }
+    } else if (activeTab === 'article') {
+      if (prev.articleOrder !== articleOrder || prev.articleCategory !== articleCategory) {
+        shouldRefresh = true;
+      }
+    }
+
+    // 更新 ref
+    filterDepsRef.current = {
+      videoOrder, videoDuration, videoTid,
+      userOrder, userOrderSort, userType,
+      liveOrder,
+      articleOrder, articleCategory,
+    };
+
+    if (shouldRefresh) {
+      setLoading(true);
+      loadResults(searchedKeyword).catch(() => setLoading(false));
+    }
+  }, [activeTab, searchedKeyword, videoOrder, videoDuration, videoTid, userOrder, userOrderSort, userType, liveOrder, articleOrder, articleCategory, loadResults]);
 
   const handleSubmit = useCallback(async () => {
     let value = keyword.trim();
@@ -165,6 +292,74 @@ export const useSearchData = ({
     }
   }, [loadResults, addSearchHistory]);
 
+  const handleLoadMore = useCallback(async () => {
+    if (loading || loadingMore || !hasMore[activeTab] || !searchedKeyword) return;
+
+    const nextPage = pages[activeTab] + 1;
+    setLoadingMore(true);
+
+    try {
+      let results: any[] = [];
+      if (activeTab === 'video') {
+        results = await searchVideos(searchedKeyword, {
+          order: videoOrder,
+          duration: videoDuration,
+          tids: videoTid > 0 ? videoTid : undefined,
+          page: nextPage,
+        });
+        if (results.length > 0) setVideos(prev => [...prev, ...results]);
+      } else if (activeTab === 'article') {
+        results = await searchByType(searchedKeyword, {
+          searchType: 'article',
+          page: nextPage,
+          order: articleOrder,
+          category_id: articleCategory > 0 ? articleCategory : undefined,
+        });
+        if (results.length > 0) setArticleResults(prev => [...prev, ...results]);
+      } else if (activeTab === 'user') {
+        results = await searchByType(searchedKeyword, {
+          searchType: 'bili_user',
+          page: nextPage,
+          order: userOrder || undefined,
+          order_sort: userOrderSort,
+          user_type: userType > 0 ? userType : undefined,
+        });
+        if (results.length > 0) setUserResults(prev => [...prev, ...results]);
+      } else if (activeTab === 'live') {
+        results = await searchByType(searchedKeyword, {
+          searchType: 'live_room',
+          page: nextPage,
+          order: liveOrder,
+        });
+        if (results.length > 0) setLiveResults(prev => [...prev, ...results]);
+      } else {
+        const typeMap: Record<string, string> = {
+          bangumi: 'media_bangumi',
+          ft: 'media_ft',
+        };
+        results = await searchByType(searchedKeyword, {
+          searchType: typeMap[activeTab],
+          page: nextPage,
+        });
+        if (results.length > 0) {
+          switch (activeTab) {
+            case 'bangumi': setBangumiResults(prev => [...prev, ...results]); break;
+            case 'ft': setFtResults(prev => [...prev, ...results]); break;
+          }
+        }
+      }
+
+      setPages(prev => ({ ...prev, [activeTab]: nextPage }));
+      if (results.length === 0) {
+        setHasMore(prev => ({ ...prev, [activeTab]: false }));
+      }
+    } catch (e) {
+      console.warn('[Search] Load more failed:', e);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [activeTab, loading, loadingMore, hasMore, searchedKeyword, pages, videoOrder, videoDuration, videoTid, userOrder, userOrderSort, userType, liveOrder, articleOrder, articleCategory]);
+
   const clearSearch = useCallback(() => {
     setSearchedKeyword('');
     setVideos([]);
@@ -174,6 +369,22 @@ export const useSearchData = ({
     setUserResults([]);
     setLiveResults([]);
     setTopPick(null);
+    setPages({
+      video: 1,
+      bangumi: 1,
+      ft: 1,
+      article: 1,
+      user: 1,
+      live: 1,
+    });
+    setHasMore({
+      video: true,
+      bangumi: true,
+      ft: true,
+      article: true,
+      user: true,
+      live: true,
+    });
   }, []);
 
   return {
@@ -192,6 +403,9 @@ export const useSearchData = ({
     defaultSearch,
     handleSubmit,
     searchWithKeyword,
+    handleLoadMore,
     clearSearch,
+    loadingMore,
   };
 };
+

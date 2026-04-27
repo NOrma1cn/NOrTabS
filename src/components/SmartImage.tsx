@@ -1,61 +1,78 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import { type ImageProps } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
-import { useSettings } from '../config/useSettings';
+import { useSettingsSelector } from '../config/useSettings';
 import { getBiliImageUrlByQuality } from '../utils/biliImage';
 
-type Variant = 'raw' | 'cover' | 'avatar';
+type Variant = 'raw' | 'cover' | 'avatar' | 'article';
 
 type Props = Omit<ImageProps, 'source'> & {
   uri?: string;
   variant?: Variant;
   fallbackUri?: string;
+  contentFit?: 'cover' | 'contain' | 'fill' | 'none' | 'scale-down';
+  onLoad?: (event: any) => void;
 };
 
 const DEFAULT_FALLBACKS: Record<Variant, string> = {
   raw: 'https://i0.hdslb.com/bfs/face/member/noface.jpg',
   avatar: 'https://i0.hdslb.com/bfs/face/member/noface.jpg',
   cover: 'https://i0.hdslb.com/bfs/archive/121008544c092661c94411135293d052d96c1410.jpg',
+  article: 'https://i0.hdslb.com/bfs/archive/121008544c092661c94411135293d052d96c1410.jpg',
 };
 
-export default function SmartImage({ uri, variant = 'raw', fallbackUri, ...props }: Props) {
-  const { settings } = useSettings();
-  const [forceHighQuality, setForceHighQuality] = useState(false);
-  const [useFallbackImage, setUseFallbackImage] = useState(false);
+type Attempt = 'auto' | 'high' | 'fallback';
+
+const SmartImageInner = memo(function SmartImageInner({
+  uri,
+  variant = 'raw',
+  fallbackUri,
+  imageQuality,
+  ...props
+}: Props & { imageQuality: 'low' | 'medium' | 'high' }) {
+  const [attempt, setAttempt] = useState<Attempt>('auto');
 
   const finalUri = useMemo(() => {
     const primary = (uri || '').trim();
     const fallback = (fallbackUri || DEFAULT_FALLBACKS[variant]).trim();
-    const chosen = useFallbackImage || !primary ? fallback : primary;
+    const chosen = attempt === 'fallback' || !primary ? fallback : primary;
     if (!chosen) return chosen;
     if (variant === 'raw') return chosen;
 
-    // When a load error happens we retry with the original (untransformed) URL.
-    const quality = forceHighQuality ? 'high' : settings.imageQuality;
-    return getBiliImageUrlByQuality(chosen, quality, variant);
-  }, [uri, variant, settings.imageQuality, forceHighQuality, useFallbackImage, fallbackUri]);
+    const q = attempt === 'high' ? 'high' : imageQuality;
+    return getBiliImageUrlByQuality(chosen, q, variant);
+  }, [uri, variant, fallbackUri, attempt, imageQuality]);
 
   const handleError = useCallback(() => {
-    // First error: remove CDN resize params; second error: fall back to default avatar.
-    setForceHighQuality((prev) => {
-      if (!prev) return true;
-      setUseFallbackImage(true);
-      return true;
+    setAttempt((prev) => {
+      if (prev === 'auto') return 'high';
+      return 'fallback';
     });
   }, []);
-
-  const rawFallback = useMemo(
-    () => (fallbackUri || DEFAULT_FALLBACKS[variant]).trim() || undefined,
-    [fallbackUri, variant]
-  );
 
   if (!finalUri) return null;
   return (
     <ExpoImage
       style={props.style as any}
       source={finalUri}
-      contentFit="cover"
+      contentFit={props.contentFit || 'cover'}
       transition={200}
+      onError={handleError}
+      onLoad={props.onLoad}
     />
   );
-}
+});
+
+const SmartImageWithSettings = memo(function SmartImageWithSettings(props: Props) {
+  const imageQuality = useSettingsSelector((s) => s.imageQuality);
+  return <SmartImageInner {...props} imageQuality={imageQuality} />;
+});
+
+const SmartImageRaw = memo(function SmartImageRaw(props: Props) {
+  return <SmartImageInner {...props} imageQuality="high" />;
+});
+
+export default memo(function SmartImage(props: Props) {
+  if ((props.variant || 'raw') === 'raw') return <SmartImageRaw {...props} />;
+  return <SmartImageWithSettings {...props} />;
+});

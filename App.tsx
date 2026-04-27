@@ -10,6 +10,7 @@ import { ThemeProvider } from './src/theme/ThemeContext';
 import { AuthProvider } from './src/auth/AuthContext';
 import { AppProvider } from './src/context/AppContext';
 import { PreloadProvider } from './src/context/PreloadCacheContext';
+import { GlobalIslandProvider } from './src/context/GlobalIslandContext';
 
 export default function App() {
   useEffect(() => {
@@ -23,16 +24,18 @@ export default function App() {
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#050608' }}>
       <SafeAreaProvider style={{ flex: 1, backgroundColor: '#050608' }}>
         <ThemeProvider>
-          <AppProvider>
-            <AuthProvider>
-              <PreloadProvider>
-                <StatusBar style="light" hidden />
-                <GlobalErrorBoundary>
-                  <RootNavigator />
-                </GlobalErrorBoundary>
-              </PreloadProvider>
-            </AuthProvider>
-          </AppProvider>
+          <AuthProvider>
+            <GlobalIslandProvider>
+              <AppProvider>
+                <PreloadProvider>
+                  <StatusBar style="light" hidden />
+                  <GlobalErrorBoundary>
+                    <RootNavigator />
+                  </GlobalErrorBoundary>
+                </PreloadProvider>
+              </AppProvider>
+            </GlobalIslandProvider>
+          </AuthProvider>
         </ThemeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

@@ -30,13 +30,62 @@ export interface SubtitleData {
 
 export type SubtitlePosition = 'bottom' | 'top' | 'bottom-left' | 'top-left';
 
+// ============ DASH 轨道数据 ============
+export interface DashVideoTrackData {
+  id: number;
+  baseUrl: string;
+  backupUrl?: string[];
+  bandwidth: number;
+  mimeType: string;
+  codecs: string;
+  width: number;
+  height: number;
+  frameRate?: string;
+  codecid?: number;
+  segmentBase?: {
+    initialization?: string;
+    indexRange?: string;
+  };
+}
+
+export interface DashAudioTrackData {
+  id: number;
+  baseUrl: string;
+  backupUrl?: string[];
+  bandwidth: number;
+  mimeType: string;
+  codecs: string;
+  segmentBase?: {
+    initialization?: string;
+    indexRange?: string;
+  };
+}
+
+export interface DashSourceData {
+  duration: number;
+  video: DashVideoTrackData[];
+  audio: DashAudioTrackData[];
+}
+
+// ============ 章节/看点 ============
+export interface ViewPoint {
+  from: number;        // 起始时间（秒）
+  to: number;          // 结束时间（秒）
+  content: string;     // 标题
+  imgUrl?: string;     // 预览图
+}
+
 // ============ 视频源 ============
 export interface VideoSource {
-  uri?: string;
+  uri: string;
   type?: 'mp4' | 'hls' | 'dash';
+  mimeType?: string; // Explicit mime type (e.g. for Data URIs)
   headers?: Record<string, string>;
   backupUrls?: string[];  // 备用 URL 列表
   audioUrl?: string;      // DASH 音频轨道（已废弃，使用 audioSource）
+  width?: number;
+  height?: number;
+  dashData?: DashSourceData;  // DASH 多轨道数据
 }
 
 // ============ 音频源 ============
@@ -51,6 +100,7 @@ export interface PlayerState {
   isPlaying: boolean;
   currentTime: number;
   duration: number;
+  bufferedTime?: number;
   buffering: boolean;
   volume: number;
   brightness: number;
@@ -59,6 +109,8 @@ export interface PlayerState {
   showSubtitle: boolean;
   isFullscreen: boolean;
   isSeeking: boolean;
+  isSettingsActive: boolean;
+  playbackSpeed: number;
 }
 
 // ============ 手势类型 ============
@@ -74,6 +126,10 @@ export interface GestureState {
 export interface NativePlayerProps {
   /** 视频源 */
   source: VideoSource;
+  /** 视频封面（用于初始化时占位） */
+  poster?: string;
+  /** UP 主 / 艺术家（用于锁屏控制展示） */
+  artist?: string;
   /** 独立音频源（用于 DASH 分离音视频播放） */
   audioSource?: AudioSource;
   /** 视频标题 */
@@ -82,6 +138,24 @@ export interface NativePlayerProps {
   danmakus?: DanmakuItem[];
   /** 是否显示弹幕 */
   showDanmaku?: boolean;
+  /** 弹幕透明度 (0..1) */
+  danmakuOpacity?: number;
+  /** 弹幕缩放倍数 */
+  danmakuScale?: number;
+  /** 弹幕显示区域 (0..1) */
+  danmakuArea?: number;
+  /** 弹幕速度倍数 */
+  danmakuSpeed?: number;
+  /** 弹幕密度等级 (1-4) */
+  danmakuDensity?: number;
+  /** 是否屏蔽滚动弹幕 */
+  danmakuBlockScroll?: boolean;
+  /** 是否屏蔽顶部弹幕 */
+  danmakuBlockTop?: boolean;
+  /** 是否屏蔽底部弹幕 */
+  danmakuBlockBottom?: boolean;
+  /** 是否屏蔽彩色弹幕 */
+  danmakuBlockColor?: boolean;
   /** 字幕数据 */
   subtitleData?: SubtitleData[];
   /** 是否有字幕可用（用于显示字幕按钮） */
@@ -94,6 +168,10 @@ export interface NativePlayerProps {
   subtitlePosition?: SubtitlePosition;
   /** 字幕最大宽度百分比 */
   subtitleMaxWidth?: number;
+  /** 字幕字重 */
+  subtitleFontWeight?: number;
+  /** 偏好画质 (qn) */
+  preferredQuality?: number;
   /** 画质选项 */
   qualityOptions?: QualityOption[];
   /** 当前画质 */
@@ -112,6 +190,8 @@ export interface NativePlayerProps {
   glowEnabled?: boolean;
   /** 播放器容器宽度（用于进度条计算） */
   containerWidth?: number;
+  /** Android: PlayerView surface type ("surface" | "texture" | "default") */
+  surfaceType?: 'default' | 'surface' | 'texture';
   /** 是否全屏模式 */
   isFullscreen?: boolean;
   /** 播放器就绪回调 */
@@ -138,6 +218,8 @@ export interface NativePlayerProps {
   onSpeedChange?: (speed: number) => void;
   /** 收缩到小窗模式回调 */
   onCollapseToPip?: () => void;
+  /** 章节/看点列表 */
+  viewPoints?: ViewPoint[];
 }
 
 // ============ Ref 接口 ============
@@ -149,6 +231,7 @@ export interface NativePlayerRef {
   getDuration: () => number;
   isPlaying: () => boolean;
   setVolume: (volume: number) => void;
+  release?: () => void;
 }
 
 // ============ 控制栏 Props ============
@@ -158,6 +241,7 @@ export interface PlayerControlsProps {
   currentQuality: number;
   containerWidth: number;
   hasSubtitle?: boolean;
+  viewPoints?: ViewPoint[];
   onPlayPause: () => void;
   onSeek: (time: number) => void;
   onSeekStart: () => void;
@@ -167,6 +251,9 @@ export interface PlayerControlsProps {
   onToggleSubtitle?: () => void;
   onToggleFullscreen: () => void;
   onOpenSettings: () => void;
+  onSpeedChange?: (speed: number) => void;
+  /** inline（非全屏）左上角箭头：收缩到 app 内 PiP */
+  onCollapseToPip?: () => void;
   onResetHideTimer?: () => void;
 }
 
@@ -193,8 +280,8 @@ export interface QualityPanelProps {
 // ============ 手势指示器 Props ============
 export interface GestureIndicatorProps {
   type: GestureType;
-  value: number;
-  seekDelta?: number;
+  value: SharedValue<number> | number;
+  seekDelta?: SharedValue<number> | number;
   visible: boolean;
 }
 

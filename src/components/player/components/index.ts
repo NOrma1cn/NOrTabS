@@ -2,9 +2,10 @@
  * Player 组件统一导出
  */
 
-export { ProgressBar } from './ProgressBar';
-export { GestureIndicator } from './GestureIndicator';
-export { QualityPanel } from './QualityPanel';
-export { MiniProgress } from './MiniProgress';
-export { PlayerControls } from './PlayerControls';
-export { FullscreenControls } from './FullscreenControls';
+export * from './PlayerControls';
+export * from './ProgressBar';
+export * from './QualityPanel';
+export * from './GestureIndicator';
+export * from './MiniProgress';
+export * from './FullscreenControls';
+export * from './SettingsPanel';

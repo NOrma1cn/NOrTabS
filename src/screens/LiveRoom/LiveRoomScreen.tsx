@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, useWindowDimensions, ScrollView, Pressable } from 'react-native';
+import { View, Text, StyleSheet, useWindowDimensions, Pressable } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -8,6 +8,7 @@ import type { RootStackParamList } from '../../navigation/RootNavigator';
 import { fetchLiveDanmuInfo, fetchLivePlayUrl, fetchLiveRoomInfo, fetchLiveRoomInit } from '../../api/bilibili';
 import { LiveFocusPlayer } from './LiveFocusPlayer';
 import { LiveDanmuClient } from '../../utils/liveDanmuClient';
+import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
 
 type Route = RouteProp<RootStackParamList, 'LiveRoom'>;
 type Navigation = NativeStackNavigationProp<RootStackParamList>;
@@ -33,7 +34,9 @@ export const LiveRoomScreen: React.FC = () => {
   const [popularity, setPopularity] = useState<number>(0);
 
   const danmuClientRef = useRef<LiveDanmuClient | null>(null);
-  const chatScrollRef = useRef<ScrollView | null>(null);
+  const chatListRef = useRef<any>(null);
+  const chatPendingRef = useRef<Array<{ id: string; text: string }>>([]);
+  const chatFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleWebLog = useCallback(
     (payload: any) => {
@@ -112,6 +115,14 @@ export const LiveRoomScreen: React.FC = () => {
       });
     } catch {}
   }, [roomid, resolvedRoomId, liveStatus, streamUrl, currentQn, loadingText]);
+
+  useEffect(() => {
+    return () => {
+      if (chatFlushTimerRef.current) clearTimeout(chatFlushTimerRef.current);
+      chatFlushTimerRef.current = null;
+      chatPendingRef.current = [];
+    };
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -205,11 +216,18 @@ export const LiveRoomScreen: React.FC = () => {
               const text = String(ev?.text || '').trim();
               if (!text) return;
               const id = `${Date.now()}_${Math.random().toString(16).slice(2)}`;
-              setChatItems((prev) => {
-                const next = [...prev, { id, text }];
-                if (next.length > 200) next.splice(0, next.length - 200);
-                return next;
-              });
+              chatPendingRef.current.push({ id, text });
+              if (chatFlushTimerRef.current) return;
+              chatFlushTimerRef.current = setTimeout(() => {
+                chatFlushTimerRef.current = null;
+                const batch = chatPendingRef.current.splice(0, chatPendingRef.current.length);
+                if (batch.length === 0) return;
+                setChatItems((prev) => {
+                  const next = [...prev, ...batch];
+                  if (next.length > 200) next.splice(0, next.length - 200);
+                  return next;
+                });
+              }, 100);
             },
           },
         });
@@ -237,6 +255,14 @@ export const LiveRoomScreen: React.FC = () => {
     if (liveStatus === 0) return { text: '未开播', color: 'rgba(255,255,255,0.16)' };
     return null;
   }, [liveStatus]);
+
+  const renderChatItem = useCallback(({ item }: ListRenderItemInfo<{ id: string; text: string }>) => {
+    return (
+      <View style={styles.chatBubble}>
+        <Text style={styles.chatText}>{item.text}</Text>
+      </View>
+    );
+  }, []);
 
   return (
     <View style={[styles.root, isNarrow && styles.rootNarrow]}>
@@ -307,29 +333,26 @@ export const LiveRoomScreen: React.FC = () => {
           <Text style={styles.sidebarTitle}>Chat</Text>
           <Text style={styles.sidebarSub}>{popularity > 0 ? `人气 ${popularity}` : '直播消息流'}</Text>
         </View>
-        <ScrollView
+        <FlashList
           ref={(r) => {
-            chatScrollRef.current = r;
+            chatListRef.current = r;
           }}
           style={styles.sidebarScroll}
           contentContainerStyle={styles.sidebarContent}
+          data={chatItems}
+          keyExtractor={(it) => it.id}
+          renderItem={renderChatItem}
           onContentSizeChange={() => {
             try {
-              chatScrollRef.current?.scrollToEnd({ animated: true });
+              chatListRef.current?.scrollToEnd({ animated: true });
             } catch {}
           }}
-        >
-          {chatItems.length === 0 ? (
+          ListEmptyComponent={
             <View style={styles.chatBubble}>
               <Text style={styles.chatText}>连接中…（收到弹幕后会显示在这里）</Text>
             </View>
-          ) : null}
-          {chatItems.map((it) => (
-            <View style={styles.chatBubble} key={it.id}>
-              <Text style={styles.chatText}>{it.text}</Text>
-            </View>
-          ))}
-        </ScrollView>
+          }
+        />
       </View>
     </View>
   );

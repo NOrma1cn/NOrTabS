@@ -15,7 +15,7 @@ interface UseHeartbeatOptions {
   cid?: number;
   bvid?: string;
   mid?: number | null;
-  webReady: boolean;
+  playerReady: boolean;
   csrf: string;
   getCurrentTime: () => number;
 }
@@ -33,7 +33,7 @@ export function useHeartbeat({
   cid,
   bvid,
   mid,
-  webReady,
+  playerReady,
   csrf,
   getCurrentTime,
 }: UseHeartbeatOptions) {
@@ -43,7 +43,7 @@ export function useHeartbeat({
   const sessionIdRef = useRef<string>(genSessionId());
 
   useEffect(() => {
-    if (!aid || !cid || !webReady) return;
+    if (!aid || !cid || !playerReady) return;
 
     const ensurePlayStart = async () => {
       if (playStartReportedRef.current) return;
@@ -113,7 +113,7 @@ export function useHeartbeat({
       sendHeartbeat(4);
       sendHistoryReport();
     };
-  }, [webReady, aid, cid, bvid, mid, csrf, getCurrentTime]);
+  }, [playerReady, aid, cid, bvid, mid, csrf, getCurrentTime]);
 
   // 重置心跳状态（切换视频时调用）
   const resetHeartbeat = useCallback(() => {

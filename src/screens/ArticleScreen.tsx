@@ -20,13 +20,14 @@ import SmartImage from '@components/SmartImage';
 import { EmojiText } from '../components/EmojiText';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useColors } from '../theme/ThemeContext';
+import { useResponsive } from '../utils/responsive';
 
 type Route = RouteProp<RootStackParamList, 'Article'>;
 type Navigation = NativeStackNavigationProp<RootStackParamList>;
 
 // 布局配置
-const SIDEBAR_WIDTH = 380;
-const GAP = 12;
+const SIDEBAR_WIDTH_BASE = 380;
+const GAP_BASE = 12;
 const ARTICLE_MAX_WIDTH = 680;
 
 interface CommentItem {
@@ -39,7 +40,7 @@ interface CommentItem {
   ctime: number;
   like: number;
   rcount?: number;
-  previewReplies?: Array<{
+  previewReplies?: Array<{ 
     id: number;
     uname: string;
     mid?: number;
@@ -110,6 +111,7 @@ export default function ArticleScreen() {
   const navigation = useNavigation<Navigation>();
   const { width } = useWindowDimensions();
   const colors = useColors();
+  const { moderateScale } = useResponsive();
 
   const cvId = Number(route.params?.cvId);
 
@@ -156,8 +158,14 @@ export default function ArticleScreen() {
 
   const [emojiMap, setEmojiMap] = useState<Record<string, string>>({});
 
-  // 计算内容区宽度
-  const contentWidth = width - SIDEBAR_WIDTH - GAP * 3;
+  // 封面图比例自适应
+  const [bannerRatio, setBannerRatio] = useState<number | null>(null);
+
+  const GAP = moderateScale(GAP_BASE);
+  const SIDEBAR_WIDTH = moderateScale(SIDEBAR_WIDTH_BASE);
+
+  // 计算内容区宽度 (确保不小于最小宽度 320dp)
+  const contentWidth = Math.max(width - SIDEBAR_WIDTH - GAP * 3, moderateScale(320));
 
   // 加载文章详情
   useEffect(() => {
@@ -346,971 +354,517 @@ export default function ArticleScreen() {
 
   // 解析文章内容为 HTML
   const bodyHtml = useMemo(() => {
-    const escapeHtml = (s: any) =>
-      String(s ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-
-    const tryDeltaToHtml = (s: string) => {
-      const t = String(s || '').trim();
-      if (!t) return '';
-      if (!(t.startsWith('[') || t.startsWith('{'))) return null;
-      if (!t.includes('"insert"')) return null;
-      try {
-        const parsed = JSON.parse(t);
-        const ops = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.ops) ? parsed.ops : null;
-        if (!Array.isArray(ops)) return null;
-        let out = '';
-        for (const op of ops) {
-          const ins = op?.insert;
-          if (typeof ins === 'string') {
-            out += escapeHtml(ins).replace(/\n/g, '<br/>');
-            continue;
-          }
-          const imgUrl = ins?.['native-image']?.url || ins?.image || ins?.img || ins?.['bili-image']?.url;
-          if (typeof imgUrl === 'string' && imgUrl) {
-            out += `<img src="${escapeHtml(imgUrl)}" />`;
-          }
-        }
-        return out || null;
-      } catch {
-        return null;
-      }
-    };
-
-    const rawBody = String((data as any)?.content || '');
-    return tryDeltaToHtml(rawBody) ?? rawBody;
+    return (data as any)?.content || '';
   }, [data]);
 
-  // 文章元数据
-  const articleMeta = useMemo(() => ({
-    title: String((data as any)?.title || '').trim(),
-    bannerUrl: String((data as any)?.bannerUrl || '').trim(),
-    authorName: String((data as any)?.authorName || '').trim(),
-    authorFace: String((data as any)?.authorFace || '').trim(),
-    authorMid: Number((data as any)?.authorMid || 0) || 0,
-    publishTime: (data as any)?.publishTime,
-    preId: Number((data as any)?.pre || 0) || 0,
-    nextId: Number((data as any)?.next || 0) || 0,
-  }), [data]);
-
-  // RenderHtml 标签样式 - 使用主题色
   const tagsStyles = useMemo(() => ({
     body: {
-      color: colors.textSecondary,
-      fontSize: 16,
-      lineHeight: 30,
+      color: colors.textPrimary,
+      fontSize: moderateScale(17),
+      lineHeight: moderateScale(28),
+      fontFamily: defaultSystemFonts[0],
     },
     p: {
-      color: colors.textSecondary,
-      fontSize: 16,
-      lineHeight: 30,
-      marginBottom: 18,
+      marginBottom: moderateScale(16),
     },
     h1: {
       color: colors.textPrimary,
-      fontSize: 26,
+      fontSize: moderateScale(24),
       fontWeight: '700' as const,
-      marginTop: 36,
-      marginBottom: 18,
+      marginTop: moderateScale(24),
+      marginBottom: moderateScale(16),
     },
     h2: {
       color: colors.textPrimary,
-      fontSize: 22,
+      fontSize: moderateScale(20),
       fontWeight: '700' as const,
-      marginTop: 32,
-      marginBottom: 16,
-      borderLeftWidth: 4,
-      borderLeftColor: colors.accent,
-      paddingLeft: 14,
-    },
-    h3: {
-      color: colors.textPrimary,
-      fontSize: 18,
-      fontWeight: '600' as const,
-      marginTop: 28,
-      marginBottom: 14,
+      marginTop: moderateScale(20),
+      marginBottom: moderateScale(12),
+      paddingBottom: moderateScale(8),
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.borderSoft,
     },
     img: {
-      borderRadius: 14,
-      marginVertical: 20,
+      borderRadius: moderateScale(8),
+      marginVertical: moderateScale(12),
     },
-    a: {
-      color: colors.accent,
-      textDecorationLine: 'none' as const,
+  }), [colors, moderateScale]);
+
+  const styles = useMemo(() => StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+      flexDirection: 'row',
     },
-    blockquote: {
-      borderLeftWidth: 3,
-      borderLeftColor: colors.accent,
-      paddingLeft: 18,
-      marginVertical: 20,
-      color: colors.textSecondary,
-      fontStyle: 'italic' as const,
-      backgroundColor: 'rgba(78, 156, 255, 0.06)',
-      paddingVertical: 12,
-      paddingRight: 18,
-      borderRadius: 8,
+    mainList: {
+      flex: 1,
     },
-    strong: {
+    mainListContent: {
+      paddingBottom: moderateScale(100),
+    },
+    // 文章头部
+    headerContainer: {
+      width: '100%',
+      maxWidth: moderateScale(ARTICLE_MAX_WIDTH),
+      alignSelf: 'center',
+      paddingHorizontal: moderateScale(20),
+      paddingTop: moderateScale(20),
+    },
+    banner: {
+      width: '100%',
+      backgroundColor: colors.surface,
+      borderRadius: moderateScale(12),
+      marginBottom: moderateScale(24),
+      overflow: 'hidden',
+    },
+    title: {
+      fontSize: moderateScale(32),
+      fontWeight: 'bold',
       color: colors.textPrimary,
-      fontWeight: '700' as const,
+      lineHeight: moderateScale(42),
+      marginBottom: moderateScale(16),
     },
-    em: {
-      fontStyle: 'italic' as const,
+    metaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: moderateScale(30),
     },
-    ul: {
-      marginVertical: 14,
-      paddingLeft: 24,
+    authorAvatar: {
+      width: moderateScale(40),
+      height: moderateScale(40),
+      borderRadius: moderateScale(20),
+      marginRight: moderateScale(12),
     },
-    ol: {
-      marginVertical: 14,
-      paddingLeft: 24,
+    authorName: {
+      fontSize: moderateScale(16),
+      fontWeight: '600',
+      color: colors.textPrimary,
     },
-    li: {
+    publishDate: {
+      fontSize: moderateScale(14),
       color: colors.textSecondary,
-      marginBottom: 10,
-      lineHeight: 26,
+      marginTop: moderateScale(2),
     },
-    code: {
-      backgroundColor: 'rgba(251, 114, 153, 0.12)',
-      color: '#fb7299',
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-      borderRadius: 6,
-      fontFamily: 'monospace',
-      fontSize: 14,
+    // 文章主体
+    articleBody: {
+      width: '100%',
     },
-    pre: {
-      backgroundColor: 'rgba(255,255,255,0.04)',
-      padding: 18,
-      borderRadius: 14,
-      marginVertical: 20,
-      overflow: 'hidden' as const,
-      borderWidth: 1,
-      borderColor: 'rgba(255,255,255,0.06)',
+    // 文章尾部
+    footerContainer: {
+      width: '100%',
+      maxWidth: moderateScale(ARTICLE_MAX_WIDTH),
+      alignSelf: 'center',
+      paddingHorizontal: moderateScale(20),
+      marginTop: moderateScale(40),
     },
-    figcaption: {
+    copyrightBox: {
+      padding: moderateScale(16),
+      backgroundColor: colors.surface,
+      borderRadius: moderateScale(8),
+      borderLeftWidth: moderateScale(4),
+      borderLeftColor: colors.accent,
+      marginBottom: moderateScale(32),
+    },
+    copyrightText: {
+      fontSize: moderateScale(14),
       color: colors.textSecondary,
-      fontSize: 12,
-      textAlign: 'center' as const,
-      marginTop: 10,
+      lineHeight: moderateScale(20),
     },
-  }), [colors]);
+    actionRow: {
+      flexDirection: 'row',
+      justifyContent: 'center',
+      alignItems: 'center',
+      gap: moderateScale(40),
+      paddingVertical: moderateScale(20),
+    },
+    actionButton: {
+      alignItems: 'center',
+    },
+    actionIcon: {
+      width: moderateScale(56),
+      height: moderateScale(56),
+      borderRadius: moderateScale(28),
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginBottom: moderateScale(8),
+    },
+    actionText: {
+      fontSize: moderateScale(14),
+      color: colors.textSecondary,
+    },
+    // 侧边栏
+    sidebar: {
+      width: SIDEBAR_WIDTH,
+      borderLeftWidth: StyleSheet.hairlineWidth,
+      borderLeftColor: colors.borderSoft,
+      backgroundColor: colors.background,
+    },
+    sidebarTabs: {
+      flexDirection: 'row',
+      height: moderateScale(50),
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.borderSoft,
+    },
+    sidebarTab: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    sidebarTabText: {
+      fontSize: moderateScale(15),
+      color: colors.textSecondary,
+    },
+    sidebarTabTextActive: {
+      color: colors.accent,
+      fontWeight: 'bold',
+    },
+    sidebarTabIndicator: {
+      position: 'absolute',
+      bottom: 0,
+      width: moderateScale(40),
+      height: moderateScale(3),
+      backgroundColor: colors.accent,
+      borderRadius: moderateScale(2),
+    },
+    sidebarContent: {
+      flex: 1,
+    },
+    // 评论样式
+    commentItem: {
+      padding: moderateScale(16),
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.borderSoft,
+    },
+    commentHeader: {
+      flexDirection: 'row',
+      marginBottom: moderateScale(8),
+    },
+    commentAvatar: {
+      width: moderateScale(32),
+      height: moderateScale(32),
+      borderRadius: moderateScale(16),
+      marginRight: moderateScale(10),
+    },
+    commentInfo: {
+      flex: 1,
+    },
+    commentUname: {
+      fontSize: moderateScale(14),
+      fontWeight: '600',
+      color: colors.textPrimary,
+    },
+    commentTime: {
+      fontSize: moderateScale(12),
+      color: colors.textSecondary,
+      marginTop: moderateScale(2),
+    },
+    commentMessage: {
+      fontSize: moderateScale(15),
+      lineHeight: moderateScale(22),
+      color: colors.textPrimary,
+      paddingLeft: moderateScale(42),
+    },
+    // 相关推荐样式
+    relatedItem: {
+      padding: moderateScale(12),
+      flexDirection: 'row',
+    },
+    relatedCover: {
+      width: moderateScale(120),
+      height: moderateScale(75),
+      borderRadius: moderateScale(6),
+      marginRight: moderateScale(12),
+    },
+    relatedInfo: {
+      flex: 1,
+      justifyContent: 'space-between',
+    },
+    relatedTitle: {
+      fontSize: moderateScale(14),
+      color: colors.textPrimary,
+      fontWeight: '500',
+    },
+    relatedMeta: {
+      fontSize: moderateScale(12),
+      color: colors.textSecondary,
+    },
+    emptyState: {
+      padding: moderateScale(40),
+      alignItems: 'center',
+    },
+    emptyText: {
+      color: colors.textSecondary,
+      fontSize: moderateScale(14),
+    },
+    center: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    errorText: {
+      color: colors.textSecondary,
+      marginTop: moderateScale(12),
+    },
+    retryBtn: {
+      marginTop: moderateScale(20),
+      paddingHorizontal: moderateScale(24),
+      paddingVertical: moderateScale(8),
+      borderRadius: moderateScale(20),
+      backgroundColor: colors.accent,
+    },
+    retryBtnText: {
+      color: '#fff',
+      fontWeight: '600',
+    },
+  }), [colors, moderateScale, SIDEBAR_WIDTH]);
 
-  // 系统字体
-  const systemFonts = useMemo(() => [...defaultSystemFonts, 'PingFang SC', 'Microsoft YaHei'], []);
+  const renderHeader = () => {
+    if (!data) return null;
+    const banner = (data as any)?.banner || (data as any)?.image_urls?.[0];
+    const authorName = (data as any)?.authorName || '匿名用户';
+    const authorAvatar = (data as any)?.authorFace || '';
+    const authorMid = (data as any)?.authorMid || 0;
+    const publishDate = formatDate((data as any)?.ctime);
 
-  // 评论项渲染
-  const renderCommentItem = useCallback(({ item }: { item: CommentItem }) => {
     return (
-      <View style={styles.commentItem}>
-        <Pressable onPress={() => item.mid && handlePressUser(item.mid)}>
-          <SmartImage
-            uri={item.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg'}
-            variant="avatar"
-            style={styles.commentAvatar}
-          />
-        </Pressable>
-        <View style={styles.commentBody}>
-          <View style={styles.commentHead}>
-            <Pressable onPress={() => item.mid && handlePressUser(item.mid)}>
-              <Text style={styles.commentUname} numberOfLines={1}>{item.uname}</Text>
-            </Pressable>
-            <Text style={styles.commentLike}>{formatCount(item.like)}</Text>
-          </View>
-          <EmojiText
-            text={item.message}
-            emojiMap={{ ...emojiMap, ...item.emojiMap }}
-            textStyle={styles.commentText}
-          />
-          <Text style={styles.commentTime}>{formatDate(item.ctime)}</Text>
-          {/* 子评论预览 */}
-          {item.previewReplies && item.previewReplies.length > 0 && (
-            <View style={styles.subReplies}>
-              {item.previewReplies.map((sub) => (
-                <View key={sub.id} style={styles.subItem}>
-                  <Pressable onPress={() => sub.mid && handlePressUser(sub.mid)}>
-                    <SmartImage
-                      uri={sub.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg'}
-                      variant="avatar"
-                      style={styles.subAvatar}
-                    />
-                  </Pressable>
-                  <View style={styles.subBody}>
-                    <Pressable onPress={() => sub.mid && handlePressUser(sub.mid)}>
-                      <Text style={styles.subUname}>{sub.uname}</Text>
-                    </Pressable>
-                    <EmojiText
-                      text={sub.message}
-                      emojiMap={{ ...emojiMap, ...sub.emojiMap }}
-                      textStyle={styles.subText}
-                      numberOfLines={2}
-                    />
-                  </View>
-                </View>
-              ))}
-            </View>
-          )}
-        </View>
-      </View>
-    );
-  }, [emojiMap, handlePressUser]);
-
-  // 相关文章项渲染
-  const renderRelatedItem = useCallback((item: any) => {
-    const idRaw = item?.id ?? item?.aid ?? item?.cv_id ?? item?.cvid;
-    const id = typeof idRaw === 'number' ? idRaw : typeof idRaw === 'string' ? Number(idRaw) : 0;
-    const titleHtmlRaw = String(item?.title || item?.name || '').trim();
-    const title = titleHtmlRaw.replace(/<[^>]+>/g, '').trim() || `cv${id}`;
-    const pubRaw = item?.pub_time ?? item?.pubtime ?? item?.ctime ?? item?.timestamp;
-    const pub = typeof pubRaw === 'number' ? pubRaw : 0;
-
-    return (
-      <Pressable
-        key={id}
-        style={styles.relatedItem}
-        onPress={() => handlePressArticle(id)}
-      >
-        <Text style={styles.relatedTitle} numberOfLines={2}>{title}</Text>
-        <Text style={styles.relatedSub}>{formatDate(pub)}</Text>
-      </Pressable>
-    );
-  }, [handlePressArticle]);
-
-  // 文集项渲染
-  const renderReadListItem = useCallback((item: any) => {
-    const id = Number(item?.id || 0) || 0;
-    const title = String(item?.title || '').trim() || `cv${id}`;
-    const pt = typeof item?.publishTime === 'number' ? item.publishTime : 0;
-    const isCurrent = id === cvId;
-
-    return (
-      <Pressable
-        key={id}
-        style={[styles.relatedItem, isCurrent && styles.relatedItemActive]}
-        onPress={() => !isCurrent && handlePressArticle(id)}
-      >
-        <Text style={[styles.relatedTitle, isCurrent && styles.relatedTitleActive]} numberOfLines={2}>{title}</Text>
-        <Text style={styles.relatedSub}>{formatDate(pt)}</Text>
-      </Pressable>
-    );
-  }, [cvId, handlePressArticle]);
-
-  // 侧边栏内容
-  const renderSidebarContent = () => {
-    if (sidebarTab === 'comments') {
-      return (
-        <View style={styles.sidebarPanel}>
-          {/* 评论排序切换 */}
-          <View style={styles.sortRow}>
-            <Pressable
-              style={[styles.sortBtn, commentsSort === 2 && styles.sortBtnActive]}
-              onPress={() => setCommentsSort(2)}
-            >
-              <Text style={[styles.sortBtnText, commentsSort === 2 && styles.sortBtnTextActive]}>最热</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.sortBtn, commentsSort === 0 && styles.sortBtnActive]}
-              onPress={() => setCommentsSort(0)}
-            >
-              <Text style={[styles.sortBtnText, commentsSort === 0 && styles.sortBtnTextActive]}>最新</Text>
-            </Pressable>
-          </View>
-          {commentsLoading ? (
-            <View style={styles.loadingBox}>
-              <ActivityIndicator size="small" color={colors.accent} />
-              <Text style={styles.loadingHint}>加载评论中...</Text>
-            </View>
-          ) : commentsError ? (
-            <Text style={styles.errorHint}>{commentsError}</Text>
-          ) : (
-            <FlashList
-              data={comments}
-              keyExtractor={(item) => String(item.id)}
-              renderItem={renderCommentItem}
-              contentContainerStyle={styles.commentsList}
-              showsVerticalScrollIndicator={false}
-              onEndReached={handleLoadMoreComments}
-              onEndReachedThreshold={0.3}
-              ListFooterComponent={
-                commentsLoadingMore ? (
-                  <ActivityIndicator size="small" color={colors.accent} style={{ marginVertical: 16 }} />
-                ) : !commentsHasMore && comments.length > 0 ? (
-                  <Text style={styles.noMoreText}>没有更多评论了</Text>
-                ) : null
-              }
-              ListEmptyComponent={
-                <Text style={styles.emptyText}>暂无评论</Text>
-              }
+      <View style={styles.headerContainer}>
+        {banner && (
+          <View style={[styles.banner, bannerRatio ? { aspectRatio: bannerRatio } : { height: moderateScale(300) }]}>
+            <SmartImage 
+              uri={banner} 
+              style={{ flex: 1 }}
+              onLoad={(e) => {
+                if (e.source.width && e.source.height) {
+                  setBannerRatio(e.source.width / e.source.height);
+                }
+              }}
             />
-          )}
-        </View>
-      );
-    }
-
-    // 相关文章 / 文集
-    const listId = Number((data as any)?.listId || 0) || 0;
-
-    if (listId > 0) {
-      // 显示文集
-      const articles: any[] = Array.isArray(readList?.articles) ? readList.articles : [];
-      const listName = String(readList?.list?.name || '').trim() || '文集';
-
-      return (
-        <View style={styles.sidebarPanel}>
-          <Text style={styles.relatedHeader}>{listName}</Text>
-          {readListLoading ? (
-            <View style={styles.loadingBox}>
-              <ActivityIndicator size="small" color={colors.accent} />
-            </View>
-          ) : readListError ? (
-            <Text style={styles.errorHint}>{readListError}</Text>
-          ) : (
-            <ScrollView style={styles.relatedScroll} showsVerticalScrollIndicator={false}>
-              {articles.map(renderReadListItem)}
-            </ScrollView>
-          )}
-        </View>
-      );
-    }
-
-    // 显示作者更多文章
-    return (
-      <View style={styles.sidebarPanel}>
-        <Text style={styles.relatedHeader}>更多文章</Text>
-        {authorMoreLoading ? (
-          <View style={styles.loadingBox}>
-            <ActivityIndicator size="small" color={colors.accent} />
           </View>
-        ) : authorMoreError ? (
-          <Text style={styles.errorHint}>{authorMoreError}</Text>
-        ) : authorMore.length === 0 ? (
-          <Text style={styles.emptyText}>暂无更多文章</Text>
-        ) : (
-          <ScrollView style={styles.relatedScroll} showsVerticalScrollIndicator={false}>
-            {authorMore.map(renderRelatedItem)}
-          </ScrollView>
         )}
+        <Text style={styles.title} selectable>{(data as any)?.title}</Text>
+        <View style={styles.metaRow}>
+          <Pressable onPress={() => handlePressUser(authorMid)}>
+            <SmartImage uri={authorAvatar} style={styles.authorAvatar} />
+          </Pressable>
+          <View>
+            <Text style={styles.authorName} onPress={() => handlePressUser(authorMid)}>{authorName}</Text>
+            <Text style={styles.publishDate}>{publishDate}</Text>
+          </View>
+        </View>
+        <View style={styles.articleBody}>
+          <RenderHtml
+            contentWidth={contentWidth}
+            source={{ html: bodyHtml }}
+            tagsStyles={tagsStyles}
+            systemFonts={[...defaultSystemFonts]}
+          />
+        </View>
       </View>
     );
   };
 
-  // 获取文章统计数据
-  const stats = (data as any)?.stats as { view: number; like: number; reply: number; favorite: number; coin: number } | undefined;
+  const renderFooter = () => {
+    if (!data) return null;
+    const authorName = (data as any)?.authorName || '匿名用户';
+    return (
+      <View style={styles.footerContainer}>
+        <View style={styles.copyrightBox}>
+          <Text style={styles.copyrightText}>
+            本文作者：{authorName}{"\n"}
+            本文链接：https://www.bilibili.com/read/cv{cvId}{"\n"}
+            版权声明：自由转载-非商用-非衍生-保持署名 (创意共享3.0许可证)
+          </Text>
+        </View>
 
-  // 动态样式
-  const dynamicStyles = useMemo(() => StyleSheet.create({
-    root: {
-      flex: 1,
-      backgroundColor: colors.background,
+        <View style={actionRowStyles.actionRow}>
+          <View style={actionRowStyles.actionButton}>
+            <Animated.View style={[actionRowStyles.actionIcon, { transform: [{ scale: likeScale }] }]}>
+              <Pressable onPress={() => { setLiked(!liked); runBounce(likeScale); }}>
+                <MaterialCommunityIcons 
+                  name={liked ? "thumb-up" : "thumb-up-outline"} 
+                  size={moderateScale(28)} 
+                  color={liked ? colors.accent : colors.textSecondary} 
+                />
+              </Pressable>
+            </Animated.View>
+            <Text style={actionRowStyles.actionText}>{formatCount((data as any)?.stats?.like || 0)}</Text>
+          </View>
+
+          <View style={actionRowStyles.actionButton}>
+            <Animated.View style={[actionRowStyles.actionIcon, { transform: [{ scale: coinScale }] }]}>
+              <Pressable onPress={() => { setCoined(true); runBounce(coinScale); }}>
+                <MaterialCommunityIcons 
+                  name={coined ? "database" : "database-outline"} 
+                  size={moderateScale(28)} 
+                  color={coined ? "#ffa726" : colors.textSecondary} 
+                />
+              </Pressable>
+            </Animated.View>
+            <Text style={actionRowStyles.actionText}>{formatCount((data as any)?.stats?.coin || 0)}</Text>
+          </View>
+
+          <View style={actionRowStyles.actionButton}>
+            <Animated.View style={[actionRowStyles.actionIcon, { transform: [{ scale: favScale }] }]}>
+              <Pressable onPress={() => { setFaved(!faved); runBounce(favScale); }}>
+                <MaterialCommunityIcons 
+                  name={faved ? "star" : "star-outline"} 
+                  size={moderateScale(28)} 
+                  color={faved ? "#fdd835" : colors.textSecondary} 
+                />
+              </Pressable>
+            </Animated.View>
+            <Text style={actionRowStyles.actionText}>{formatCount((data as any)?.stats?.favorite || 0)}</Text>
+          </View>
+        </View>
+      </View>
+    );
+  };
+
+  const actionRowStyles = useMemo(() => StyleSheet.create({
+    actionRow: {
+      flexDirection: 'row',
+      justifyContent: 'center',
+      alignItems: 'center',
+      gap: moderateScale(40),
+      paddingVertical: moderateScale(20),
     },
-    loadingText: {
-      marginTop: 12,
+    actionButton: {
+      alignItems: 'center',
+    },
+    actionIcon: {
+      width: moderateScale(56),
+      height: moderateScale(56),
+      borderRadius: moderateScale(28),
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginBottom: moderateScale(8),
+    },
+    actionText: {
+      fontSize: moderateScale(14),
       color: colors.textSecondary,
-      fontSize: 13,
     },
-    errorText: {
-      color: colors.danger,
-      fontSize: 14,
-      textAlign: 'center',
-      padding: 20,
-    },
-    articleTitle: {
-      fontSize: 26,
-      fontWeight: '700',
-      color: colors.textPrimary,
-      lineHeight: 36,
-      marginBottom: 20,
-      letterSpacing: -0.3,
-    },
-    authorName: {
-      fontSize: 15,
-      fontWeight: '600',
-      color: colors.textPrimary,
-    },
-    authorSub: {
-      fontSize: 12,
-      color: colors.textSecondary,
-      marginTop: 3,
-    },
-    commentUname: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: colors.textPrimary,
-    },
-    commentText: {
-      fontSize: 14,
-      color: colors.textSecondary,
-      lineHeight: 20,
-    },
-    relatedTitle: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: colors.textPrimary,
-      lineHeight: 20,
-    },
-  }), [colors]);
+  }), [colors, moderateScale]);
+
+  const renderComment = ({ item }: { item: CommentItem }) => (
+    <View style={styles.commentItem}>
+      <View style={styles.commentHeader}>
+        <Pressable onPress={() => item.mid && handlePressUser(item.mid)}>
+          <SmartImage uri={item.avatar} style={styles.commentAvatar} />
+        </Pressable>
+        <View style={styles.commentInfo}>
+          <Text style={styles.commentUname} onPress={() => item.mid && handlePressUser(item.mid)}>{item.uname}</Text>
+          <Text style={styles.commentTime}>{formatDate(item.ctime)}</Text>
+        </View>
+      </View>
+      <EmojiText 
+        textStyle={styles.commentMessage} 
+        text={item.message} 
+        emojiMap={{ ...emojiMap, ...item.emojiMap }}
+        emojiSize={Math.floor(moderateScale(17))}
+      />
+    </View>
+  );
+
+  const renderRelatedItem = ({ item }: { item: any }) => {
+    const title = item.title?.replace(/<em class="keyword">/g, '').replace(/<\/em>/g, '') || '无标题';
+    const cover = item.image_urls?.[0] || item.cover || '';
+    const date = formatDate(item.ctime || item.pub_time);
+    const id = item.id || item.cvid || item.cv_id;
+    return (
+      <Pressable style={styles.relatedItem} onPress={() => handlePressArticle(id)}>
+        <SmartImage uri={cover} style={styles.relatedCover} />
+        <View style={styles.relatedInfo}>
+          <Text style={styles.relatedTitle} numberOfLines={2}>{title}</Text>
+          <Text style={styles.relatedMeta}>{date}</Text>
+        </View>
+      </Pressable>
+    );
+  };
 
   if (loading) {
     return (
-      <View style={dynamicStyles.root}>
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color={colors.accent} />
-          <Text style={dynamicStyles.loadingText}>加载中...</Text>
-        </View>
+      <View style={[styles.center, { backgroundColor: colors.background }]}>
+        <ActivityIndicator size="large" color={colors.accent} />
       </View>
     );
   }
 
   if (errorText) {
     return (
-      <View style={dynamicStyles.root}>
-        <View style={styles.center}>
-          <MaterialCommunityIcons name="alert-circle-outline" size={48} color={colors.danger} />
-          <Text style={dynamicStyles.errorText}>{errorText}</Text>
-          <Pressable style={styles.retryBtn} onPress={() => navigation.goBack()}>
-            <Text style={styles.retryText}>返回</Text>
-          </Pressable>
-        </View>
+      <View style={[styles.center, { backgroundColor: colors.background }]}>
+        <MaterialCommunityIcons name="alert-circle-outline" size={moderateScale(48)} color={colors.textSecondary} />
+        <Text style={styles.errorText}>{errorText}</Text>
+        <Pressable style={styles.retryBtn} onPress={() => setLoading(true)}>
+          <Text style={styles.retryBtnText}>重试</Text>
+        </Pressable>
       </View>
     );
   }
 
   return (
-    <View style={dynamicStyles.root}>
-      {/* 主要内容区域 */}
-      <View style={styles.mainContainer}>
-        {/* 文章内容区 */}
-        <View style={[styles.contentArea, { flex: 1 }]}>
-          <ScrollView
-            style={styles.contentScroll}
-            contentContainerStyle={styles.contentScrollInner}
-            showsVerticalScrollIndicator={false}
-          >
-            {/* 封面图 */}
-            {articleMeta.bannerUrl ? (
-              <SmartImage
-                uri={articleMeta.bannerUrl}
-                style={styles.coverImage}
-                resizeMode="cover"
-              />
-            ) : null}
+    <View style={styles.container}>
+      <ScrollView
+        style={styles.mainList}
+        contentContainerStyle={styles.mainListContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {renderHeader()}
+        {renderFooter()}
+      </ScrollView>
 
-            {/* 文章容器 */}
-            <View style={styles.articleContainer}>
-              {/* 文章标题 */}
-              <Text style={dynamicStyles.articleTitle}>{articleMeta.title}</Text>
-
-              {/* 作者信息卡片 */}
-              <View style={styles.authorCard}>
-                <Pressable
-                  style={styles.authorLeft}
-                  onPress={() => articleMeta.authorMid > 0 && handlePressUser(articleMeta.authorMid)}
-                >
-                  <SmartImage
-                    uri={articleMeta.authorFace || 'https://i0.hdslb.com/bfs/face/member/noface.jpg'}
-                    variant="avatar"
-                    style={styles.authorAvatar}
-                  />
-                  <View style={styles.authorInfo}>
-                    <Text style={dynamicStyles.authorName}>{articleMeta.authorName || 'UP主'}</Text>
-                    <Text style={dynamicStyles.authorSub}>
-                      {formatDate(articleMeta.publishTime)} · {formatCount(stats?.view || 0)} 阅读
-                    </Text>
-                  </View>
-                </Pressable>
-                <Pressable style={styles.followBtn}>
-                  <Text style={styles.followBtnText}>关注</Text>
-                </Pressable>
-              </View>
-
-              {/* 互动栏 */}
-              <View style={styles.actionsBar}>
-                <Pressable
-                  style={styles.actionPill}
-                  onPress={() => { setLiked(!liked); runBounce(likeScale); }}
-                >
-                  <Animated.View style={{ transform: [{ scale: likeScale }] }}>
-                    <MaterialCommunityIcons
-                      name={liked ? 'thumb-up' : 'thumb-up-outline'}
-                      size={20}
-                      color={liked ? '#FB7299' : colors.textSecondary}
-                    />
-                  </Animated.View>
-                  <Text style={[styles.actionPillText, liked && styles.actionPillTextActive]}>
-                    {formatCount(stats?.like || 0)}
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  style={styles.actionPill}
-                  onPress={() => { setCoined(!coined); runBounce(coinScale); }}
-                >
-                  <Animated.View style={{ transform: [{ scale: coinScale }] }}>
-                    <MaterialCommunityIcons
-                      name="cash-multiple"
-                      size={20}
-                      color={coined ? '#00AEEC' : colors.textSecondary}
-                    />
-                  </Animated.View>
-                  <Text style={[styles.actionPillText, coined && styles.actionPillTextCoin]}>
-                    {formatCount(stats?.coin || 0)}
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  style={styles.actionPill}
-                  onPress={() => { setFaved(!faved); runBounce(favScale); }}
-                >
-                  <Animated.View style={{ transform: [{ scale: favScale }] }}>
-                    <MaterialCommunityIcons
-                      name={faved ? 'star' : 'star-outline'}
-                      size={20}
-                      color={faved ? '#F3A034' : colors.textSecondary}
-                    />
-                  </Animated.View>
-                  <Text style={[styles.actionPillText, faved && styles.actionPillTextFav]}>
-                    {formatCount(stats?.favorite || 0)}
-                  </Text>
-                </Pressable>
-
-                <Pressable style={styles.actionPill}>
-                  <MaterialCommunityIcons name="share-variant" size={20} color={colors.textSecondary} />
-                  <Text style={styles.actionPillText}>分享</Text>
-                </Pressable>
-              </View>
-
-              {/* 文章正文 */}
-              <View style={styles.articleBody}>
-                <RenderHtml
-                  contentWidth={Math.min(contentWidth - 64, ARTICLE_MAX_WIDTH)}
-                  source={{ html: bodyHtml }}
-                  tagsStyles={tagsStyles}
-                  systemFonts={systemFonts}
-                  enableExperimentalMarginCollapsing
-                />
-              </View>
-
-              {/* 上一篇/下一篇导航 */}
-              {(articleMeta.preId > 0 || articleMeta.nextId > 0) && (
-                <View style={styles.pagerRow}>
-                  {articleMeta.preId > 0 ? (
-                    <Pressable
-                      style={styles.pagerBtn}
-                      onPress={() => handlePressArticle(articleMeta.preId)}
-                    >
-                      <MaterialCommunityIcons name="chevron-left" size={18} color={colors.textSecondary} />
-                      <Text style={styles.pagerBtnText}>上一篇</Text>
-                    </Pressable>
-                  ) : <View />}
-                  {articleMeta.nextId > 0 ? (
-                    <Pressable
-                      style={styles.pagerBtn}
-                      onPress={() => handlePressArticle(articleMeta.nextId)}
-                    >
-                      <Text style={styles.pagerBtnText}>下一篇</Text>
-                      <MaterialCommunityIcons name="chevron-right" size={18} color={colors.textSecondary} />
-                    </Pressable>
-                  ) : <View />}
-                </View>
-              )}
-            </View>
-          </ScrollView>
+      <View style={styles.sidebar}>
+        <View style={styles.sidebarTabs}>
+          <Pressable style={styles.sidebarTab} onPress={() => setSidebarTab('comments')}>
+            <Text style={[styles.sidebarTabText, sidebarTab === 'comments' && styles.sidebarTabTextActive]}>
+              评论 {commentsTotal !== undefined ? `(${formatCount(commentsTotal)})` : ''}
+            </Text>
+            {sidebarTab === 'comments' && <View style={styles.sidebarTabIndicator} />}
+          </Pressable>
+          <Pressable style={styles.sidebarTab} onPress={() => setSidebarTab('related')}>
+            <Text style={[styles.sidebarTabText, sidebarTab === 'related' && styles.sidebarTabTextActive]}>
+              相关推荐
+            </Text>
+            {sidebarTab === 'related' && <View style={styles.sidebarTabIndicator} />}
+          </Pressable>
         </View>
 
-        {/* 侧边栏 */}
-        <View style={styles.sidebar}>
-          {/* 标签切换 */}
-          <View style={styles.tabBar}>
-            <Pressable
-              style={[styles.tabItem, sidebarTab === 'comments' && styles.tabItemActive]}
-              onPress={() => setSidebarTab('comments')}
-            >
-              <MaterialCommunityIcons
-                name="comment-text-outline"
-                size={18}
-                color={sidebarTab === 'comments' ? colors.accent : colors.textSecondary}
-              />
-              <Text style={[styles.tabText, sidebarTab === 'comments' && styles.tabTextActive]}>
-                评论 {commentsTotal !== undefined ? formatCount(commentsTotal) : ''}
-              </Text>
-            </Pressable>
-            <Pressable
-              style={[styles.tabItem, sidebarTab === 'related' && styles.tabItemActive]}
-              onPress={() => setSidebarTab('related')}
-            >
-              <MaterialCommunityIcons
-                name="file-document-multiple-outline"
-                size={18}
-                color={sidebarTab === 'related' ? colors.accent : colors.textSecondary}
-              />
-              <Text style={[styles.tabText, sidebarTab === 'related' && styles.tabTextActive]}>
-                相关
-              </Text>
-            </Pressable>
-          </View>
-
-          {/* 侧边栏内容 */}
-          {renderSidebarContent()}
+        <View style={styles.sidebarContent}>
+          {sidebarTab === 'comments' ? (
+            <FlashList
+              data={comments}
+              renderItem={renderComment}
+              keyExtractor={item => String(item.id)}
+              onEndReached={handleLoadMoreComments}
+              onEndReachedThreshold={0.5}
+              ListEmptyComponent={
+                commentsLoading ? (
+                  <ActivityIndicator style={{ marginTop: 40 }} color={colors.accent} />
+                ) : (
+                  <View style={styles.emptyState}><Text style={styles.emptyText}>暂无评论</Text></View>
+                )
+              }
+              ListFooterComponent={
+                commentsLoadingMore ? <ActivityIndicator style={{ padding: 20 }} color={colors.accent} /> : null
+              }
+            />
+          ) : (
+            <FlashList
+              data={authorMore}
+              renderItem={renderRelatedItem}
+              keyExtractor={item => String(item.id || item.cvid || item.cv_id)}
+              ListEmptyComponent={
+                authorMoreLoading ? (
+                  <ActivityIndicator style={{ marginTop: 40 }} color={colors.accent} />
+                ) : (
+                  <View style={styles.emptyState}><Text style={styles.emptyText}>暂无相关推荐</Text></View>
+                )
+              }
+            />
+          )}
         </View>
       </View>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 12,
-  },
-  retryBtn: {
-    marginTop: 8,
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    backgroundColor: 'rgba(78, 156, 255, 0.15)',
-    borderRadius: 12,
-  },
-  retryText: {
-    color: '#4e9cff',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  // 主容器
-  mainContainer: {
-    flex: 1,
-    flexDirection: 'row',
-    padding: GAP,
-    gap: GAP,
-  },
-  // 内容区
-  contentArea: {
-    borderRadius: 16,
-    overflow: 'hidden',
-  },
-  contentScroll: {
-    flex: 1,
-  },
-  contentScrollInner: {
-    paddingBottom: 40,
-  },
-  coverImage: {
-    width: '100%',
-    height: 280,
-    marginBottom: 0,
-  },
-  articleContainer: {
-    maxWidth: ARTICLE_MAX_WIDTH,
-    paddingHorizontal: 32,
-    paddingTop: 28,
-    alignSelf: 'center',
-    width: '100%',
-  },
-  // 作者卡片
-  authorCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 16,
-    paddingHorizontal: 16,
-    marginBottom: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.06)',
-  },
-  authorLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
-  authorAvatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    marginRight: 12,
-  },
-  authorInfo: {
-    flex: 1,
-  },
-  followBtn: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    backgroundColor: '#FB7299',
-    borderRadius: 20,
-  },
-  followBtnText: {
-    color: '#fff',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  // 互动栏
-  actionsBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 28,
-    flexWrap: 'wrap',
-  },
-  actionPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  actionPillText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.7)',
-  },
-  actionPillTextActive: {
-    color: '#FB7299',
-  },
-  actionPillTextCoin: {
-    color: '#00AEEC',
-  },
-  actionPillTextFav: {
-    color: '#F3A034',
-  },
-  // 文章正文
-  articleBody: {
-    minHeight: 200,
-  },
-  // 翻页
-  pagerRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 32,
-    paddingTop: 24,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.06)',
-  },
-  pagerBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    borderRadius: 10,
-  },
-  pagerBtnText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.6)',
-  },
-  // 侧边栏
-  sidebar: {
-    width: SIDEBAR_WIDTH,
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.06)',
-    overflow: 'hidden',
-  },
-  tabBar: {
-    flexDirection: 'row',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.06)',
-  },
-  tabItem: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 14,
-  },
-  tabItemActive: {
-    borderBottomWidth: 2,
-    borderBottomColor: '#4e9cff',
-  },
-  tabText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.5)',
-  },
-  tabTextActive: {
-    color: '#4e9cff',
-  },
-  sidebarPanel: {
-    flex: 1,
-  },
-  sortRow: {
-    flexDirection: 'row',
-    padding: 12,
-    gap: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.04)',
-  },
-  sortBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
-  },
-  sortBtnActive: {
-    backgroundColor: 'rgba(78, 156, 255, 0.15)',
-  },
-  sortBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.5)',
-  },
-  sortBtnTextActive: {
-    color: '#4e9cff',
-  },
-  loadingBox: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingVertical: 40,
-  },
-  commentsList: {
-    padding: 14,
-  },
-  commentItem: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 16,
-    paddingBottom: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.04)',
-  },
-  commentAvatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-  },
-  commentBody: {
-    flex: 1,
-  },
-  commentHead: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  commentUname: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.9)',
-  },
-  commentLike: {
-    fontSize: 12,
-    color: 'rgba(255, 255, 255, 0.4)',
-    fontWeight: '500',
-  },
-  commentText: {
-    fontSize: 14,
-    color: 'rgba(255, 255, 255, 0.7)',
-    lineHeight: 20,
-  },
-  commentTime: {
-    marginTop: 8,
-    fontSize: 11,
-    color: 'rgba(255, 255, 255, 0.3)',
-  },
-  subReplies: {
-    marginTop: 12,
-    paddingLeft: 12,
-    borderLeftWidth: 2,
-    borderLeftColor: 'rgba(78, 156, 255, 0.3)',
-  },
-  subItem: {
-    flexDirection: 'row',
-    gap: 10,
-    paddingVertical: 8,
-  },
-  subAvatar: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-  },
-  subBody: {
-    flex: 1,
-  },
-  subUname: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.8)',
-    marginBottom: 3,
-  },
-  subText: {
-    fontSize: 13,
-    color: 'rgba(255, 255, 255, 0.6)',
-    lineHeight: 18,
-  },
-  emptyText: {
-    textAlign: 'center',
-    color: 'rgba(255, 255, 255, 0.35)',
-    fontSize: 13,
-    marginTop: 50,
-  },
-  noMoreText: {
-    textAlign: 'center',
-    color: 'rgba(255, 255, 255, 0.25)',
-    fontSize: 12,
-    paddingVertical: 20,
-  },
-  loadingHint: {
-    marginTop: 10,
-    color: 'rgba(255, 255, 255, 0.5)',
-    fontSize: 12,
-  },
-  errorHint: {
-    color: '#ff6b6b',
-    fontSize: 13,
-    textAlign: 'center',
-    padding: 16,
-  },
-  relatedHeader: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.9)',
-    padding: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.04)',
-  },
-  relatedScroll: {
-    flex: 1,
-    padding: 14,
-  },
-  relatedItem: {
-    padding: 14,
-    marginBottom: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.06)',
-  },
-  relatedItemActive: {
-    backgroundColor: 'rgba(78, 156, 255, 0.12)',
-    borderColor: 'rgba(78, 156, 255, 0.35)',
-  },
-  relatedTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.9)',
-    lineHeight: 20,
-  },
-  relatedTitleActive: {
-    color: '#4e9cff',
-  },
-  relatedSub: {
-    marginTop: 8,
-    fontSize: 11,
-    color: 'rgba(255, 255, 255, 0.35)',
-  },
-});

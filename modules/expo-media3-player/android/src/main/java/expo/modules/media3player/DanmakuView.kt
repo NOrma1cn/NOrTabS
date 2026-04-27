@@ -1,11 +1,10 @@
-package expo.modules.media3player
+﻿package expo.modules.media3player
 
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
-import android.util.Log
 import android.view.Choreographer
 import android.view.View
 
@@ -20,7 +19,6 @@ class DanmakuView(context: Context) : View(context) {
         private const val TAG = "DanmakuView"
         private const val SCROLL_DURATION = 5000L // 滚动弹幕 5 秒飞完一屏
         private const val FIXED_DURATION = 4000L // 固定弹幕持续 4 秒
-        private const val MAX_ACTIVE = 100 // 最大同时显示弹幕数
     }
 
     // 弹幕数据类
@@ -77,13 +75,41 @@ class DanmakuView(context: Context) : View(context) {
     // 配置
     var opacity = 1.0f
     var scale = 1.0f
+        set(value) {
+            if (field != value) {
+                field = value
+                // 字体大小变化时，需要重新计算位置（避免重叠）
+                if (width > 0 && height > 0) {
+                    oldWidth = width
+                    oldHeight = height
+                    recalculateDanmakuPositions()
+                }
+                invalidate()
+            }
+        }
     var area = 1.0f // 显示区域比例
     var speedFactor = 1.0f
+    
+    // 过滤配置
+    var blockScroll = false
+    var blockTop = false
+    var blockBottom = false
+    var blockColor = false
+    
+    // 密度配置
+    private var maxActive = 100
 
     // 动画状态 - 动画期间隐藏弹幕
     private var isAnimating = false
     private var oldWidth = 0
     private var oldHeight = 0
+    private val resizeRecalcRunnable = Runnable {
+        if (isAnimating) return@Runnable
+        if (oldWidth > 0 && oldHeight > 0 && width > 0 && height > 0) {
+            recalculateDanmakuPositions()
+            invalidate()
+        }
+    }
 
     // 使用 Choreographer 同步 VSync
     private val choreographer = Choreographer.getInstance()
@@ -101,15 +127,43 @@ class DanmakuView(context: Context) : View(context) {
     init {
         // 设置透明背景
         setBackgroundColor(Color.TRANSPARENT)
+        setWillNotDraw(false)
+    }
+    
+    fun setDensity(level: Int) {
+        maxActive = when (level) {
+            1 -> 30   // 极少
+            2 -> 60   // 一半
+            3 -> 100  // 均匀 (默认)
+            4 -> 300  // 无限制
+            else -> 100
+        }
     }
 
     /**
      * 设置弹幕列表
      */
     fun setDanmakus(danmakus: List<Map<String, Any>>) {
-        Log.d(TAG, "setDanmakus called with ${danmakus.size} items")
-        if (danmakus.isNotEmpty()) {
-            Log.d(TAG, "First danmaku: ${danmakus[0]}")
+        // 性能优化：检查是否为同一份数据（避免 RN 重复传递导致的全量重解析和清屏）
+        if (danmakuPool.size == danmakus.size && danmakus.isNotEmpty()) {
+            val firstMap = danmakus.first()
+            val firstTime = ((firstMap["time"] as? Number)?.toFloat()) ?: 0f
+            val firstText = (firstMap["text"] as? String) ?: ""
+            
+            val lastMap = danmakus.last()
+            val lastTime = ((lastMap["time"] as? Number)?.toFloat()) ?: 0f
+            val lastText = (lastMap["text"] as? String) ?: ""
+            
+            val poolFirst = danmakuPool.first()
+            val poolLast = danmakuPool.last()
+
+            // 简单校验首尾元素（近似认为数据未变）
+            if (kotlin.math.abs(poolFirst.time - firstTime) < 0.01f && 
+                poolFirst.text == firstText &&
+                kotlin.math.abs(poolLast.time - lastTime) < 0.01f && 
+                poolLast.text == lastText) {
+                return
+            }
         }
 
         danmakuPool = danmakus.mapIndexed { index, map ->
@@ -123,14 +177,15 @@ class DanmakuView(context: Context) : View(context) {
             )
         }.filter { it.text.isNotEmpty() }.sortedBy { it.time }
 
+        // 同步当前时间到指针位置，避免加载后所有旧弹幕瞬间堆叠
         poolPointer = 0
+        while (poolPointer < danmakuPool.size && danmakuPool[poolPointer].time < currentVideoTime) {
+            poolPointer++
+        }
+        
         activeDanmakus.clear()
         scrollTracks.clear()
-
-        Log.d(TAG, "Loaded ${danmakuPool.size} danmakus after filtering")
-        if (danmakuPool.isNotEmpty()) {
-            Log.d(TAG, "First parsed danmaku: time=${danmakuPool[0].time}, text=${danmakuPool[0].text}")
-        }
+        invalidate()
     }
 
     /**
@@ -139,11 +194,6 @@ class DanmakuView(context: Context) : View(context) {
     fun updateTime(timeSec: Float) {
         val oldTime = currentVideoTime
         currentVideoTime = timeSec
-
-        // 每 5 秒打印一次日志
-        if ((timeSec.toInt() % 5 == 0) && (timeSec.toInt() != oldTime.toInt())) {
-            Log.d(TAG, "updateTime: $timeSec, poolPointer=$poolPointer, poolSize=${danmakuPool.size}, active=${activeDanmakus.size}, isPlaying=$isPlaying")
-        }
 
         // 检测 seek
         if (kotlin.math.abs(timeSec - oldTime) > 1.5f) {
@@ -155,7 +205,6 @@ class DanmakuView(context: Context) : View(context) {
      * 设置播放状态
      */
     fun setPlaying(playing: Boolean) {
-        Log.d(TAG, "setPlaying: $playing (was $isPlaying)")
         if (isPlaying == playing) return
 
         val now = System.nanoTime()
@@ -169,7 +218,6 @@ class DanmakuView(context: Context) : View(context) {
                     val active = activeDanmakus[i]
                     activeDanmakus[i] = active.copy(startTimeNanos = active.startTimeNanos + pausedDuration)
                 }
-                Log.d(TAG, "Compensated pause duration: ${pausedDuration / 1_000_000}ms for ${activeDanmakus.size} danmakus")
             }
             lastFrameNanos = now
             choreographer.postFrameCallback(frameCallback)
@@ -213,9 +261,10 @@ class DanmakuView(context: Context) : View(context) {
     fun setAnimating(animating: Boolean) {
         if (isAnimating == animating) return
 
-        Log.d(TAG, "setAnimating: $animating, size=${width}x${height}, old=${oldWidth}x${oldHeight}")
 
         if (animating) {
+            // Cancel any pending resize recalculation; fullscreen transitions are handled explicitly.
+            removeCallbacks(resizeRecalcRunnable)
             // 动画开始：保存当前尺寸
             isAnimating = true
             if (width > 0 && height > 0) {
@@ -242,7 +291,6 @@ class DanmakuView(context: Context) : View(context) {
         val heightRatio = height.toFloat() / oldHeight
         val frameTimeNanos = if (lastFrameNanos > 0) lastFrameNanos else System.nanoTime()
 
-        Log.d(TAG, "recalculateDanmakuPositions: oldSize=${oldWidth}x${oldHeight}, newSize=${width}x${height}, ratio=${widthRatio}x${heightRatio}, active=${activeDanmakus.size}")
 
         for (i in activeDanmakus.indices) {
             val active = activeDanmakus[i]
@@ -268,7 +316,6 @@ class DanmakuView(context: Context) : View(context) {
                     val newX = width - oldProgress * newTotalDistance
                     val newY = active.lane * trackHeight + trackHeight / 2 + fontSize / 3
 
-                    Log.d(TAG, "Scroll danmaku[${i}]: oldWidth=${active.width}, newWidth=$newTextWidth, oldX=${active.x}, newX=$newX, progress=$oldProgress")
 
                     val newActive = active.copy(
                         x = newX,
@@ -301,6 +348,16 @@ class DanmakuView(context: Context) : View(context) {
             }
         }
 
+        // Rebuild scrollTracks mapping (pick the right-most active scroll danmaku per lane).
+        scrollTracks.clear()
+        for (active in activeDanmakus) {
+            if (active.danmaku.mode != 1) continue
+            val current = scrollTracks[active.lane]
+            if (current == null || active.x > current.x) {
+                scrollTracks[active.lane] = active
+            }
+        }
+
         // 重置旧尺寸
         oldWidth = 0
         oldHeight = 0
@@ -308,12 +365,19 @@ class DanmakuView(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        Log.d(TAG, "onSizeChanged: ${oldw}x${oldh} -> ${w}x${h}, isAnimating=$isAnimating")
 
-        // 保存旧尺寸用于动画结束后重算
+        // 非 fullscreen 动画（例如 app 内 PiP 缩放）会导致 View 尺寸变化：
+        // - 已经发射的弹幕 speed/startTime 基于旧宽度
+        // - onDraw 使用当前 width 来算 x，导致切换后“速度不匹配/提前消失”等现象
+        // 这里做一个 debounce：在尺寸稳定后重算一次。
         if (oldw > 0 && oldh > 0 && !isAnimating) {
-            oldWidth = oldw
-            oldHeight = oldh
+            // Only capture the "before" size once per resize sequence.
+            if (oldWidth == 0 || oldHeight == 0) {
+                oldWidth = oldw
+                oldHeight = oldh
+            }
+            removeCallbacks(resizeRecalcRunnable)
+            postDelayed(resizeRecalcRunnable, 120)
         }
 
         updateTrackInfo()
@@ -373,22 +437,56 @@ class DanmakuView(context: Context) : View(context) {
     }
 
     private fun scheduleDanmakus(frameTimeNanos: Long) {
-        if (activeDanmakus.size >= MAX_ACTIVE) return
+        if (activeDanmakus.size >= maxActive) return
 
         val windowAhead = 0.3f
+        val dropThreshold = 2.0f // 超过 2 秒未发射则丢弃
 
-        while (poolPointer < danmakuPool.size && activeDanmakus.size < MAX_ACTIVE) {
+        while (poolPointer < danmakuPool.size && activeDanmakus.size < maxActive) {
             val d = danmakuPool[poolPointer]
+            
+            // 1. 还没到时间 -> 结束本帧调度
             if (d.time > currentVideoTime + windowAhead) break
+            
+            // 2. 已经过时太久 -> 丢弃，处理下一条
+            if (d.time < currentVideoTime - dropThreshold) {
+                poolPointer++
+                continue
+            }
+            
+            // 过滤逻辑
+            var shouldSkip = false
+            
+            // 屏蔽彩色弹幕 (非白色)
+            if (blockColor && d.color != Color.WHITE) {
+                shouldSkip = true
+            } else {
+                when (d.mode) {
+                    1, 2, 3 -> if (blockScroll) shouldSkip = true
+                    4 -> if (blockBottom) shouldSkip = true
+                    5 -> if (blockTop) shouldSkip = true
+                }
+            }
+            
+            if (shouldSkip) {
+                poolPointer++
+                continue
+            }
 
             // 发射弹幕
-            when (d.mode) {
+            val spawned = when (d.mode) {
                 1, 2, 3 -> spawnScrollDanmaku(d, frameTimeNanos)
                 4 -> spawnBottomDanmaku(d, frameTimeNanos)
                 5 -> spawnTopDanmaku(d, frameTimeNanos)
+                else -> true // Skip unknown modes
             }
 
-            poolPointer++
+            if (spawned) {
+                poolPointer++
+            } else {
+                // 如果发射失败（如轨道占满），停止这一帧的发射，等待下一帧重试
+                break
+            }
         }
     }
 
@@ -540,7 +638,6 @@ class DanmakuView(context: Context) : View(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        Log.d(TAG, "onAttachedToWindow: isPlaying=$isPlaying, size=${width}x${height}")
         // 强制更新轨道信息
         updateTrackInfo()
         // 如果之前在播放状态，重新启动动画循环
@@ -552,8 +649,8 @@ class DanmakuView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        Log.d(TAG, "onDetachedFromWindow: isPlaying=$isPlaying")
         // 暂停动画循环，但保持 isPlaying 状态
         choreographer.removeFrameCallback(frameCallback)
     }
 }
+

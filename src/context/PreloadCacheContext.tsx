@@ -36,6 +36,8 @@ const CACHE_EXPIRY = 5 * 60 * 1000; // 5分钟
 const HOTWORDS_CACHE_KEY = Keys.hotwords;
 const HOTWORDS_CACHE_EXPIRY = 24 * 60 * 60 * 1000; // 24小时
 const SEARCH_HISTORY_KEY = Keys.searchHistory;
+const MAX_PERSISTED_HOME_VIDEOS = 60;
+const SAVE_DEBOUNCE_MS = 300;
 
 const PreloadContext = createContext<PreloadContextValue | null>(null);
 
@@ -51,6 +53,8 @@ export function PreloadProvider({ children }: { children: React.ReactNode }) {
   const [searchHistory, setSearchHistory] = useState<string[]>([]);
   const preloadingRef = useRef(false);
   const initedRef = useRef(false);
+  const pendingSaveRef = useRef<PreloadCache | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 加载搜索历史
   useEffect(() => {
@@ -135,16 +139,43 @@ export function PreloadProvider({ children }: { children: React.ReactNode }) {
     restoreCache();
   }, []);
 
-  const saveCacheInternal = useCallback(async (newCache: PreloadCache) => {
+  const flushSaveCache = useCallback(() => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const c = pendingSaveRef.current;
+    pendingSaveRef.current = null;
+    if (!c) return;
+
+    // Persisting very large arrays can block the JS thread. Keep the in-memory cache intact,
+    // but trim the persisted payload.
+    const persisted: PreloadCache = {
+      ...c,
+      homeVideos: Array.isArray(c.homeVideos) ? c.homeVideos.slice(0, MAX_PERSISTED_HOME_VIDEOS) : null,
+      loadedAt: Date.now(),
+    };
+
     try {
-      setObject(CACHE_KEY, {
-        ...newCache,
-        loadedAt: Date.now(),
-      });
+      setObject(CACHE_KEY, persisted);
       console.log('[PreloadCache] cache saved to storage');
     } catch (e) {
       console.log('[PreloadCache] save failed:', e);
     }
+  }, []);
+
+  const saveCacheInternal = useCallback((newCache: PreloadCache) => {
+    pendingSaveRef.current = newCache;
+    if (saveTimerRef.current) return;
+    saveTimerRef.current = setTimeout(flushSaveCache, SAVE_DEBOUNCE_MS);
+  }, [flushSaveCache]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+      pendingSaveRef.current = null;
+    };
   }, []);
 
   const preloadHome = useCallback(async () => {
@@ -160,7 +191,7 @@ export function PreloadProvider({ children }: { children: React.ReactNode }) {
       const now = Date.now();
       const newCache = { ...cache, homeVideos: videos, loadedAt: cache.loadedAt || now };
       setCache(newCache);
-      await saveCacheInternal(newCache);
+      saveCacheInternal(newCache);
       console.log('[PreloadCache] home videos preloaded:', videos.length);
     } catch (e) {
       console.log('[PreloadCache] preload home failed:', e);
@@ -217,7 +248,7 @@ export function PreloadProvider({ children }: { children: React.ReactNode }) {
         loadedAt: cache.loadedAt || now,
       };
       setCache(newCache);
-      await saveCacheInternal(newCache);
+      saveCacheInternal(newCache);
       console.log('[PreloadCache] search data preloaded');
     } catch (e) {
       console.log('[PreloadCache] preload search failed:', e);
@@ -240,7 +271,7 @@ export function PreloadProvider({ children }: { children: React.ReactNode }) {
       const now = Date.now();
       const newCache = { ...cache, settings, loadedAt: cache.loadedAt || now };
       setCache(newCache);
-      await saveCacheInternal(newCache);
+      saveCacheInternal(newCache);
       console.log('[PreloadCache] settings preloaded');
     } catch (e) {
       console.log('[PreloadCache] preload settings failed:', e);

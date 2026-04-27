@@ -21,4 +21,12 @@
   instantQualitySwitch?: boolean;
   // 新增：字幕大小（百分比）
   subtitleScale?: number;
+  subtitlePosition?: 'bottom' | 'top' | 'bottom-left' | 'top-left';
+  subtitleMaxWidth?: number;
+  subtitleFontWeight?: 300 | 400 | 500 | 600 | 700;
+  // 下载相关
+  downloadWifiOnly?: boolean;
+  downloadMaxConcurrent?: 1 | 2 | 3;
+  downloadRetryCount?: 0 | 1 | 3 | 5;
+  downloadStorage?: 'internal' | 'external';
 }

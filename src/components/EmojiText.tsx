@@ -16,7 +16,19 @@ type Props = {
 export const EmojiText: React.FC<Props> = ({ text, textStyle, atStyle, emojiSize, numberOfLines, emojiMap }) => {
   const { map } = useBiliEmojiMap();
 
-  const mergedMap = useMemo(() => ({ ...(map || {}), ...(emojiMap || {}) }), [map, emojiMap]);
+  const mergedMap = useMemo(() => {
+    const base = (map || {}) as any;
+    const extra = emojiMap as any;
+    if (!extra) return base;
+    const keys = Object.keys(extra);
+    if (keys.length === 0) return base;
+
+    // Avoid copying the full global emoji map for every EmojiText instance.
+    // Use a prototype chain so per-reply overrides still win.
+    const layered = Object.create(base);
+    for (const k of keys) layered[k] = extra[k];
+    return layered as BiliEmojiMap;
+  }, [map, emojiMap]);
 
   const segs = useMemo(() => parseBiliEmojiText(text || '', mergedMap), [mergedMap, text]);
 

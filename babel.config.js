@@ -4,6 +4,14 @@ module.exports = function (api) {
     presets: ['babel-preset-expo'],
     plugins: [
       [
+        'babel-plugin-react-compiler',
+        {
+          target: '19',
+          // 确保稳定转发
+          unstable_enableStablePrimitives: true,
+        },
+      ],
+      [
         'module-resolver',
         {
           root: ['./'],

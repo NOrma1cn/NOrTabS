@@ -1,0 +1,38 @@
+diff --git a/node_modules/react-native-worklets/Common/cpp/worklets/SharedItems/Serializable.h b/node_modules/react-native-worklets/Common/cpp/worklets/SharedItems/Serializable.h
+index 771b6be..458b565 100644
+--- a/node_modules/react-native-worklets/Common/cpp/worklets/SharedItems/Serializable.h
++++ b/node_modules/react-native-worklets/Common/cpp/worklets/SharedItems/Serializable.h
+@@ -243,10 +243,13 @@ class SerializableHostFunction : public Serializable {
+  public:
+   SerializableHostFunction(jsi::Runtime &rt, jsi::Function function)
+       : Serializable(ValueType::HostFunctionType),
+-        hostFunction_(function.getHostFunction(rt)),
++        hostFunction_(
++            function.isHostFunction(rt)
++                ? function.getHostFunction(rt)
++                : throw jsi::JSError(rt, "[Worklets] Expected host function when serializing")),
++
+         name_(function.getProperty(rt, "name").asString(rt).utf8(rt)),
+         paramCount_(function.getProperty(rt, "length").asNumber()) {}
+-
+   jsi::Value toJSValue(jsi::Runtime &rt) override;
+ 
+  protected:
+diff --git a/node_modules/react-native-worklets/Common/cpp/worklets/WorkletRuntime/WorkletRuntimeDecorator.cpp b/node_modules/react-native-worklets/Common/cpp/worklets/WorkletRuntime/WorkletRuntimeDecorator.cpp
+index d64c046..ff3d6f9 100644
+--- a/node_modules/react-native-worklets/Common/cpp/worklets/WorkletRuntime/WorkletRuntimeDecorator.cpp
++++ b/node_modules/react-native-worklets/Common/cpp/worklets/WorkletRuntime/WorkletRuntimeDecorator.cpp
+@@ -177,7 +177,12 @@ void WorkletRuntimeDecorator::decorate(
+       rt,
+       "_scheduleHostFunctionOnJS",
+       [jsScheduler](jsi::Runtime &rt, const jsi::Value &hostFunValue, const jsi::Value &argsValue) {
+-        auto hostFun = hostFunValue.asObject(rt).asFunction(rt).getHostFunction(rt);
++        auto obj = hostFunValue.asObject(rt);
++        auto func = obj.asFunction(rt);
++        if (!func.isHostFunction(rt)) {
++          throw jsi::JSError(rt, "[Worklets] scheduleHostFunctionOnJS expects a host function");
++        }
++        auto hostFun = func.getHostFunction(rt);
+ 
+         auto serializableArgs = argsValue.isUndefined()
+             ? nullptr

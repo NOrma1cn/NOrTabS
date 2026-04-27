@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { DeviceEventEmitter } from 'react-native';
 import {
   SETTINGS_CHANGED_EVENT,
@@ -7,32 +7,68 @@ import {
   type SettingsValues,
 } from './settingsManager';
 
-export function useSettings() {
-  const [settings, setSettings] = useState<SettingsValues>(getDefaultSettings());
-  const [loading, setLoading] = useState(true);
+type SettingsSnapshot = {
+  settings: SettingsValues;
+  loading: boolean;
+};
 
-  useEffect(() => {
-    let mounted = true;
+let started = false;
+let snapshot: SettingsSnapshot = { settings: getDefaultSettings(), loading: true };
+const listeners = new Set<() => void>();
 
-    (async () => {
-      try {
-        const loaded = await loadSettings();
-        if (mounted) setSettings(loaded);
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    })();
-
-    const sub = DeviceEventEmitter.addListener(SETTINGS_CHANGED_EVENT, (next: SettingsValues) => {
-      setSettings(next);
-    });
-
-    return () => {
-      mounted = false;
-      sub.remove();
-    };
-  }, []);
-
-  return { settings, loading };
+function emitChange() {
+  listeners.forEach((l) => l());
 }
 
+function start() {
+  if (started) return;
+  started = true;
+
+  (async () => {
+    try {
+      const loaded = await loadSettings();
+      snapshot = { settings: loaded, loading: false };
+      emitChange();
+    } catch {
+      snapshot = { settings: getDefaultSettings(), loading: false };
+      emitChange();
+    }
+  })();
+
+  // Single global subscription; avoids N subscriptions when used in list items (e.g. SmartImage).
+  DeviceEventEmitter.addListener(SETTINGS_CHANGED_EVENT, (next: SettingsValues) => {
+    snapshot = { settings: next, loading: false };
+    emitChange();
+  });
+}
+
+function subscribe(listener: () => void) {
+  start();
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getSnapshot(): SettingsSnapshot {
+  start();
+  return snapshot;
+}
+
+function getServerSnapshot(): SettingsSnapshot {
+  return snapshot;
+}
+
+export function useSettings() {
+  const snap = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  return snap;
+}
+
+export function useSettingsSelector<T>(selector: (settings: SettingsValues) => T): T {
+  // Return a selected snapshot so components only re-render when that slice changes.
+  return useSyncExternalStore(
+    subscribe,
+    () => selector(getSnapshot().settings),
+    () => selector(getServerSnapshot().settings)
+  );
+}

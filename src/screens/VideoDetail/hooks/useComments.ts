@@ -31,11 +31,10 @@ export function useComments({
   const [pinnedComment, setPinnedComment] = useState<CommentItem | null>(null);
   const [tickerActive, setTickerActive] = useState<CommentItem | null>(null);
 
-  // 获取评论（评论模式下加载第一页）
+  // 获取评论（视频 ID 准备好就加载第一页）
   useEffect(() => {
     const aid = commentOid;
     if (!aid) return;
-    if (sidebarMode !== 'comments') return;
 
     let cancelled = false;
 
@@ -54,7 +53,6 @@ export function useComments({
           list.length;
         const mapped: CommentItem[] = list.map(mapReplyToCommentItem);
         setComments(mapped);
-        // 如果滚动卡片为空，用评论填充
         setTickerComments((prev) => (prev && prev.length > 0 ? prev : mapped));
         setCommentsTotal(totalCount || mapped.length);
         setCommentsHasMore(mapped.length < (totalCount || mapped.length));
@@ -72,13 +70,12 @@ export function useComments({
     return () => {
       cancelled = true;
     };
-  }, [sidebarMode, commentOid, commentsSort, setTickerComments]);
+  }, [commentOid, commentsSort, setTickerComments]); // 移除对 sidebarMode 的依赖
 
   // 加载更多评论
   const handleLoadMoreComments = useCallback(() => {
     const aid = commentOid;
     if (!aid) return;
-    if (sidebarMode !== 'comments') return;
     if (commentsLoading || commentsLoadingMore) return;
     if (!commentsHasMore) return;
     const nextPage = commentsPage + 1;
@@ -116,7 +113,7 @@ export function useComments({
         setCommentsLoadingMore(false);
       }
     })();
-  }, [commentOid, sidebarMode, commentsHasMore, commentsLoading, commentsLoadingMore, commentsPage, commentsSort, commentsTotal]);
+  }, [commentOid, commentsHasMore, commentsLoading, commentsLoadingMore, commentsPage, commentsSort, commentsTotal]);
 
   // 带置顶评论的显示列表
   const displayComments = useMemo(() => {

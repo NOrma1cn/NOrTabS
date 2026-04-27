@@ -24,6 +24,7 @@ import type { RootStackParamList } from '../navigation/RootNavigator';
 import type { VideoCard } from '../types/video';
 import { getBangumiDetail, type BangumiDetail, type BangumiEpisode, type BangumiSection } from '../api/bilibili';
 import { useReducedMotionFlag } from '../utils/motion';
+import { useGlobalPlayerActions } from '../context/GlobalPlayerContext';
 
 type BangumiDetailRouteProp = RouteProp<RootStackParamList, 'BangumiDetail'>;
 type Navigation = NativeStackNavigationProp<RootStackParamList>;
@@ -31,6 +32,7 @@ type Navigation = NativeStackNavigationProp<RootStackParamList>;
 export default function BangumiDetailScreen() {
   const route = useRoute<BangumiDetailRouteProp>();
   const navigation = useNavigation<Navigation>();
+  const { openVideo } = useGlobalPlayerActions();
   const { width, height } = useWindowDimensions();
   const { season_id, ep_id } = route.params;
   const reduceMotion = useReducedMotionFlag();
@@ -80,7 +82,7 @@ export default function BangumiDetailScreen() {
       duration: episode.duration,
       tag: '番剧',
     };
-    navigation.navigate('VideoDetail', { video: videoCard });
+    openVideo(videoCard);
   };
 
   if (loading) {

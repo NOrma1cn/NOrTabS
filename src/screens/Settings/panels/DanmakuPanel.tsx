@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, LayoutChangeEvent } from 'react-native';
+import { View, Text, StyleSheet, LayoutChangeEvent, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { PanelProps } from '../types';
 import Animated, {
@@ -66,7 +66,8 @@ function DanmakuPreview({
   // 根据字号计算轨道数量，保证是4的倍数
   const laneCount = useMemo(() => {
     const estimatedHeight = containerSize.height || 180;
-    const lineHeight = fontSize * 1.4; // 行高约为字号的1.4倍
+    const safeFontSize = typeof fontSize === 'number' && fontSize > 0 ? fontSize : 18;
+    const lineHeight = safeFontSize * 1.4; // 行高约为字号的1.4倍
     const rawLanes = Math.floor(estimatedHeight / lineHeight);
     // 取最接近的4的倍数，最少8轨道，最多24轨道
     return Math.max(8, Math.min(24, Math.round(rawLanes / 4) * 4));
@@ -172,18 +173,18 @@ function AnimatedBullet({
   opacity: number;
   maxRows: number;
 }) {
-  const translateX = useSharedValue(width || 1);
+  const translateX = useSharedValue(width || 1000);
   const textWidth = bullet.text.length * bullet.size * 0.6;
   const endX = -textWidth - 80;
 
   useEffect(() => {
-    const startX = width || 1;
+    const startX = width || 1000;
     translateX.value = startX;
     translateX.value = withTiming(endX, {
       duration: bullet.duration,
       easing: Easing.linear,
     });
-  }, [width, endX, bullet.duration]);
+  }, [width, endX, bullet.duration, bullet.id]);
 
   const style = useAnimatedStyle(() => {
     const inArea = bullet.row < maxRows;
@@ -195,7 +196,7 @@ function AnimatedBullet({
       top: y,
       opacity: o,
     };
-  }, [rowHeight, opacity, maxRows]);
+  });
 
   return (
     <Animated.Text style={[bulletStyles.text, { color: bullet.color, fontSize: bullet.size }, style]}>
@@ -504,7 +505,7 @@ function BlockToggle({
   colors: any;
 }) {
   return (
-    <View
+    <Pressable
       style={[
         blockStyles.container,
         {
@@ -512,7 +513,7 @@ function BlockToggle({
           borderColor: active ? colors.accent : 'transparent',
         },
       ]}
-      onTouchEnd={onToggle}
+      onPress={onToggle}
     >
       <Ionicons
         name={icon as any}
@@ -532,7 +533,7 @@ function BlockToggle({
           <Ionicons name="close" size={12} color="#fff" />
         </View>
       )}
-    </View>
+    </Pressable>
   );
 }
 

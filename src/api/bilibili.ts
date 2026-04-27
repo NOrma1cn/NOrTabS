@@ -1,6 +1,7 @@
 // Bilibili API 封装：基于 https://github.com/SocialSisterYi/bilibili-API-collect 文档
 import type { VideoCard } from '../types/video';
 import pako from 'pako';
+import forge from 'node-forge';
 import { getString, setString, remove, Keys } from '../config/storage';
 
 const BASE_URL = 'https://api.bilibili.com';
@@ -125,6 +126,11 @@ async function getSavedCookie(): Promise<string> {
   }
 }
 
+// 提供给外部模块（如离线下载）复用的 Cookie Header（已补齐设备指纹）
+export async function getCookieHeaderForRequest(): Promise<string> {
+  return getSavedCookie();
+}
+
 // 获取 URL 编码后的 Cookie（某些接口需要）
 async function getSavedCookieEncoded(): Promise<string> {
   const raw = await getSavedCookie();
@@ -168,7 +174,6 @@ async function loadWbiCache(): Promise<WbiCache | null> {
       return { mixinKey: key, date };
     }
   } catch (e) {
-    console.warn('[loadWbiCache] error:', e);
   }
   return null;
 }
@@ -179,7 +184,6 @@ async function saveWbiCache(cache: WbiCache): Promise<void> {
     setString(Keys.wbiKey, cache.mixinKey);
     setString(Keys.wbiDate, cache.date);
   } catch (e) {
-    console.warn('[saveWbiCache] error:', e);
   }
 }
 
@@ -377,7 +381,6 @@ async function getWbiMixinKey(forceRefresh = false): Promise<string> {
     const imgUrl = nav?.data?.wbi_img?.img_url;
     const subUrl = nav?.data?.wbi_img?.sub_url;
     if (!imgUrl || !subUrl) {
-      console.warn('[getWbiMixinKey] missing wbi_img URLs, use cached if any');
       return wbiCache?.mixinKey || '';
     }
     const imgKey = getWbiKeyFromUrl(imgUrl);
@@ -388,7 +391,6 @@ async function getWbiMixinKey(forceRefresh = false): Promise<string> {
     await saveWbiCache(wbiCache);
     return mixinKey;
   } catch (err) {
-    console.warn('[getWbiMixinKey] nav fetch failed, use cached if any', err);
     return wbiCache?.mixinKey || '';
   }
 }
@@ -414,7 +416,6 @@ export async function refreshWbiKey(): Promise<boolean> {
     const key = await getWbiMixinKey(true);
     return !!key;
   } catch (e) {
-    console.warn('[refreshWbiKey] failed:', e);
     return false;
   }
 }
@@ -446,14 +447,12 @@ async function buildWbiSignedUrl(
 }> {
   const mixinKey = await getWbiMixinKey(forceRefreshMixin);
   const wts = Math.floor(Date.now() / 1000);
-  const signedParams = { ...params, wts };
+  const signedParams: Record<string, any> = { ...params, wts };
   const keys = Object.keys(signedParams).sort();
   const query = keys
     .map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(sanitizeWbiValue(signedParams[k]))}`)
     .join('&');
-  console.log('[buildWbiSignedUrl] query:', query);
   const wRid = md5(query + mixinKey);
-  console.log('[buildWbiSignedUrl] wRid:', wRid, 'len:', wRid?.length, 'mixin:', mixinKey);
   const base = pathOrUrl.startsWith('http') ? pathOrUrl : `${BASE_URL}${pathOrUrl}`;
   return {
     url: `${base}?${query}&w_rid=${encodeURIComponent(wRid)}`,
@@ -474,11 +473,6 @@ async function fetchJsonWithWbi(
 }> {
   // 使用 URL 编码后的 Cookie，避免 SESSDATA 中逗号触发 412
   const cookie = await getSavedCookieEncoded();
-  const cookieKeys = typeof cookie === 'string'
-    ? cookie.split(';').map((kv) => kv.split('=')[0].trim()).filter(Boolean)
-    : [];
-  console.log('[fetchJsonWithWbi] cookie keys:', cookieKeys);
-  console.log('[fetchJsonWithWbi] params:', params);
 
   // 尝试三次：使用缓存 key + cookie -> 刷新 key + cookie -> 刷新 key 不带 cookie
   const attempts: Array<{ refreshMixin: boolean; withCookie: boolean }> = [
@@ -502,15 +496,9 @@ async function fetchJsonWithWbi(
       headers['Cookie'] = cookie;
     }
 
-    console.log('[fetchJsonWithWbi] headers:', headers);
-    console.log('[fetchJsonWithWbi] requesting:', url, 'attempt', index + 1);
-
     try {
-      console.log('[fetchJsonWithWbi] fetch starting...');
       const res = await fetch(url, { credentials: 'omit', headers });
-      console.log('[fetchJsonWithWbi] fetch completed, status:', res.status);
       if (res.status === 412) {
-        console.warn('[fetchJsonWithWbi] 412 received, will refresh mixin / drop cookie and retry');
         wbiCache = null; // 强制下次重新拉取 wbi_img
         lastError = new Error(`Bilibili WBI API error: ${res.status}`);
         continue;
@@ -518,9 +506,7 @@ async function fetchJsonWithWbi(
       if (!res.ok) {
         throw new Error(`Bilibili WBI API error: ${res.status}`);
       }
-      console.log('[fetchJsonWithWbi] parsing json...');
       const json = await res.json();
-      console.log('[fetchJsonWithWbi] json parsed, code:', json?.code);
       // 如果是无 Cookie 的成功，而我们有 Cookie，可在必要时再尝试一次带 Cookie 获取更完整数据
       if (!attempt.withCookie && cookie) {
         firstSuccessWithoutCookie = { json, finalUrl: url, wts, wRid };
@@ -529,13 +515,12 @@ async function fetchJsonWithWbi(
       }
       return { json, finalUrl: url, wts, wRid };
     } catch (err: any) {
-      console.warn('[fetchJsonWithWbi] attempt', index + 1, 'failed:', err?.message || err);
       lastError = err instanceof Error ? err : new Error(String(err));
       wbiCache = null; // 避免缓存坏数据
     }
   }
 
-  // 如果只在无 Cookie 情况下成功，并且有 Cookie，可再尝试一次“刷新 key + Cookie”获取登录数据
+  // 如果只在无 Cookie 情况下成功，并且有 Cookie，可再尝试一次"刷新 key + Cookie"获取登录数据
   if (firstSuccessWithoutCookie && cookie) {
     try {
       const { url, wts, wRid } = await buildWbiSignedUrl(pathOrUrl, params, true);
@@ -547,15 +532,13 @@ async function fetchJsonWithWbi(
         'Origin': 'https://www.bilibili.com',
         ...(cookie ? { Cookie: cookie } : {}),
       };
-      console.log('[fetchJsonWithWbi] requesting with cookie after guest success:', url);
       const res = await fetch(url, { credentials: 'omit', headers });
       if (res.status !== 412 && res.ok) {
         const json = await res.json();
         return { json, finalUrl: url, wts, wRid };
       }
-      console.warn('[fetchJsonWithWbi] cookie-after-guest attempt failed, keep guest data. status=', res.status);
     } catch (e) {
-      console.warn('[fetchJsonWithWbi] cookie-after-guest attempt error, keep guest data.', e);
+      // keep guest data on error
     }
     return firstSuccessWithoutCookie;
   }
@@ -668,6 +651,52 @@ async function requestText(path: string, params: Record<string, any> = {}): Prom
   return text;
 }
 
+function getCsrfFromCookie(cookie: string): string {
+  if (!cookie) return '';
+  const map = parseCookieString(cookie);
+  return map['bili_jct'] || '';
+}
+
+async function requireCsrfAndCookie(): Promise<{ cookie: string; csrf: string }> {
+  const cookie = await getSavedCookie();
+  const csrf = getCsrfFromCookie(cookie);
+  if (!cookie || !csrf) {
+    throw new Error('需要登录（缺少 Cookie 或 bili_jct）');
+  }
+  return { cookie, csrf };
+}
+
+async function requestPostForm<T>(
+  path: string,
+  body: URLSearchParams,
+  options?: {
+    referer?: string;
+    userAgent?: string;
+    origin?: string;
+  }
+): Promise<T> {
+  const cookie = await getSavedCookie();
+  const res = await fetch(BASE_URL + path, {
+    method: 'POST',
+    credentials: 'omit',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'User-Agent':
+        options?.userAgent ||
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      'Referer': options?.referer || 'https://www.bilibili.com',
+      'Origin': options?.origin || 'https://www.bilibili.com',
+      ...(cookie ? { 'Cookie': cookie } : {}),
+    },
+    body: body.toString(),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Bilibili API error: ${res.status}`);
+  }
+  return (await res.json()) as T;
+}
+
 async function requestPlayurl(params: Record<string, any>, referer?: string): Promise<any> {
   const url = new URL(BASE_URL + '/x/player/playurl');
   Object.entries(params).forEach(([key, value]) => {
@@ -756,6 +785,8 @@ export async function fetchPopularVideos(page = 1, pageSize = 30): Promise<Video
     title: v.title,
     cover: normalizePic(v.pic),
     upName: v.owner?.name || '',
+    upMid: v.owner?.mid,
+    upFace: v.owner?.face ? normalizePic(v.owner.face) : undefined,
     play: typeof v.stat?.view === 'number' ? v.stat.view : 0,
     danmaku: typeof v.stat?.danmaku === 'number' ? v.stat.danmaku : 0,
     duration: typeof v.duration === 'number' ? v.duration : 0,
@@ -988,11 +1019,13 @@ interface VideoDetailResponse {
     View: {
       aid: number;
       bvid: string;
+      tid: number;       // 分区 ID
+      typename: string;  // 分区名称
       title: string;
       desc: string;
       pic: string;
       owner: { mid: number; name: string; face: string };
-      stat: { view: number; like: number; danmaku: number; reply: number };
+      stat: { view: number; like: number; danmaku: number; reply: number; coin?: number; favorite?: number };
       duration: number;
       tname: string;
       pages: { cid: number; page: number; part: string }[];
@@ -1024,6 +1057,209 @@ export async function fetchVideoDetail(bvid?: string, aid?: number) {
   return json.data.View;
 }
 
+// 视频在线播放人数：https://github.com/SocialSisterYi/bilibili-API-collect/blob/master/docs/video/online.md
+interface VideoOnlineTotalResponse {
+  code: number;
+  message: string;
+  ttl: number;
+  data: {
+    total: string; // e.g. "9.4万+"
+    count: string; // e.g. "50953"
+    show_switch?: {
+      total?: boolean;
+      count?: boolean;
+    };
+  };
+}
+
+export async function fetchVideoOnlineTotal(options: { aid?: number; bvid?: string; cid: number }) {
+  const { aid, bvid, cid } = options;
+  const referer =
+    (typeof bvid === 'string' && bvid ? `https://www.bilibili.com/video/${bvid}` : undefined) ||
+    (typeof aid === 'number' && aid > 0 ? `https://www.bilibili.com/video/av${aid}` : undefined) ||
+    'https://www.bilibili.com';
+
+  const json = await request<VideoOnlineTotalResponse>(
+    '/x/player/online/total',
+    { aid, bvid, cid },
+    { Referer: referer }
+  );
+
+  if (json.code !== 0) {
+    throw new Error(json.message || 'Failed to load video online total');
+  }
+
+  return json.data;
+}
+
+// ===================== 视频动作（点赞 / 投币 / 收藏 / 三连 / 分享） =====================
+// 文档: https://socialsisteryi.github.io/bilibili-API-collect/docs/video/action.html
+
+type BiliBaseResponse<T = any> = {
+  code: number;
+  message?: string;
+  ttl?: number;
+  data?: T;
+};
+
+export async function hasLikedVideo(aid: number): Promise<boolean> {
+  const json = await request<BiliBaseResponse<number>>('/x/web-interface/archive/has/like', { aid });
+  if (json.code === -101) return false;
+  if (json.code !== 0) throw new Error(json.message || 'Failed to check like status');
+  return Number(json.data) === 1;
+}
+
+export async function getVideoRelation(aid: number): Promise<{ like: boolean; coin: number; fav: boolean }> {
+  // 必须带 Referer，否则可能返回未登录状态
+  const json = await request<BiliBaseResponse<{
+    like: number | boolean;
+    coin: number;
+    favorite: number | boolean;
+    attention: boolean;
+  }>>('/x/web-interface/archive/relation', { aid }, {
+    'Referer': `https://www.bilibili.com/video/av${aid}`
+  });
+
+  if (json.code === -101) return { like: false, coin: 0, fav: false };
+  if (json.code !== 0) throw new Error(json.message || 'Failed to get video relation');
+
+  return {
+    like: json.data?.like === 1 || json.data?.like === true,
+    coin: json.data?.coin || 0,
+    fav: json.data?.favorite === 1 || json.data?.favorite === true,
+  };
+}
+
+export async function setVideoLike(options: { aid: number; like: 1 | 2; bvid?: string }): Promise<void> {
+  const { aid, like, bvid } = options;
+  const { csrf } = await requireCsrfAndCookie();
+  const body = new URLSearchParams({
+    aid: String(aid),
+    like: String(like),
+    csrf,
+  });
+
+  const referer = bvid ? `https://www.bilibili.com/video/${bvid}` : 'https://www.bilibili.com';
+  const json = await requestPostForm<BiliBaseResponse>(`/x/web-interface/archive/like`, body, { referer });
+  if (json.code !== 0) {
+    throw new Error(json.message || `Failed to set like (code=${json.code})`);
+  }
+}
+
+export async function getVideoCoinStatus(aid: number): Promise<number> {
+  const json = await request<BiliBaseResponse<{ multiply: number }>>('/x/web-interface/archive/coins', { aid });
+  if (json.code === -101) return 0;
+  if (json.code !== 0) throw new Error(json.message || 'Failed to get coin status');
+  return typeof json.data?.multiply === 'number' ? json.data.multiply : 0;
+}
+
+export async function addVideoCoin(options: { aid: number; multiply?: 1 | 2; selectLike?: 0 | 1; bvid?: string }): Promise<void> {
+  const { aid, multiply = 1, selectLike = 0, bvid } = options;
+  const { csrf } = await requireCsrfAndCookie();
+  const body = new URLSearchParams({
+    aid: String(aid),
+    multiply: String(multiply),
+    select_like: String(selectLike),
+    csrf,
+  });
+
+  const referer = bvid ? `https://www.bilibili.com/video/${bvid}` : 'https://www.bilibili.com';
+  const json = await requestPostForm<BiliBaseResponse>(`/x/web-interface/coin/add`, body, { referer });
+  if (json.code !== 0) {
+    throw new Error(json.message || `Failed to add coin (code=${json.code})`);
+  }
+}
+
+export async function hasFavouredVideo(aid: number): Promise<boolean> {
+  const json = await request<BiliBaseResponse<number>>('/x/v2/fav/video/favoured', { aid });
+  if (json.code === -101) return false;
+  if (json.code !== 0) throw new Error(json.message || 'Failed to check favourite status');
+  return Number(json.data) === 1;
+}
+
+export async function setVideoFavorite(options: {
+  aid: number;
+  addMediaIds?: number[];
+  delMediaIds?: number[];
+  bvid?: string;
+}): Promise<void> {
+  const { aid, addMediaIds = [], delMediaIds = [], bvid } = options;
+  const { csrf } = await requireCsrfAndCookie();
+
+  const body = new URLSearchParams({
+    rid: String(aid),
+    type: '2',
+    csrf,
+  });
+  if (addMediaIds.length > 0) body.append('add_media_ids', addMediaIds.join(','));
+  if (delMediaIds.length > 0) body.append('del_media_ids', delMediaIds.join(','));
+
+  const referer = bvid ? `https://www.bilibili.com/video/${bvid}` : 'https://www.bilibili.com';
+  const json = await requestPostForm<BiliBaseResponse>(`/x/v3/fav/resource/deal`, body, { referer });
+  if (json.code !== 0) {
+    throw new Error(json.message || `Failed to set favourite (code=${json.code})`);
+  }
+}
+
+export async function fetchUserFolders(mid: number): Promise<Array<{ id: number; title: string; count: number }>> {
+  const json = await request<BiliBaseResponse<{ list: Array<any> }>>('/x/v3/fav/folder/created/list-all', { up_mid: mid });
+  if (json.code !== 0) throw new Error(json.message || 'Failed to fetch folders');
+  return (json.data?.list || []).map(f => ({
+    id: f.id,
+    title: f.title,
+    count: f.media_count || 0
+  }));
+}
+
+export async function updateVideoFavorite(options: {
+  aid: number;
+  addIds?: number[];
+  delIds?: number[];
+}): Promise<void> {
+  const { aid, addIds = [], delIds = [] } = options;
+  const { csrf } = await requireCsrfAndCookie();
+  const body = new URLSearchParams({
+    rid: String(aid),
+    type: '2',
+    csrf,
+  });
+  if (addIds.length > 0) body.append('add_media_ids', addIds.join(','));
+  if (delIds.length > 0) body.append('del_media_ids', delIds.join(','));
+
+  const json = await requestPostForm<BiliBaseResponse>(`/x/v3/fav/resource/deal`, body);
+  if (json.code !== 0) throw new Error(json.message || 'Failed to update favorite');
+}
+
+export async function tripleVideo(options: { aid: number; bvid?: string }): Promise<void> {
+  const { aid, bvid } = options;
+  const { csrf } = await requireCsrfAndCookie();
+  const body = new URLSearchParams({
+    aid: String(aid),
+    csrf,
+  });
+
+  const referer = bvid ? `https://www.bilibili.com/video/${bvid}` : 'https://www.bilibili.com';
+  const json = await requestPostForm<BiliBaseResponse>(`/x/web-interface/archive/like/triple`, body, { referer });
+  if (json.code !== 0) {
+    throw new Error(json.message || `Failed to triple (code=${json.code})`);
+  }
+}
+
+export async function shareVideo(options: { aid: number; bvid?: string }): Promise<void> {
+  const { aid, bvid } = options;
+  const { csrf } = await requireCsrfAndCookie();
+  const body = new URLSearchParams({
+    aid: String(aid),
+    csrf,
+  });
+
+  const referer = bvid ? `https://www.bilibili.com/video/${bvid}` : 'https://www.bilibili.com';
+  const json = await requestPostForm<BiliBaseResponse>(`/x/web-interface/share/add`, body, { referer });
+  if (json.code !== 0) {
+    throw new Error(json.message || `Failed to share (code=${json.code})`);
+  }
+}
+
 export async function fetchVideoTags(aid: number): Promise<
   Array<{
     tag_id: number;
@@ -1051,6 +1287,28 @@ export async function fetchVideoTags(aid: number): Promise<
   return Array.isArray(data) ? data : [];
 }
 
+export async function fetchVideoTagsWithCid(aid: number, cid: number): Promise<
+  Array<{
+    tag_id: number;
+    tag_name: string;
+    music_id?: string;
+    tag_type?: string;
+    jump_url?: string;
+  }>
+> {
+  // 使用新版 Tag 接口，支持获取分P的 BGM 信息
+  // https://socialsisteryi.github.io/bilibili-API-collect/docs/video/tags.html
+  try {
+    const json = await request<any>('/x/web-interface/view/detail/tag', { aid, cid });
+    if (json.code === 0) {
+      const tags = json?.data;
+      if (Array.isArray(tags)) return tags;
+    }
+  } catch (e) {
+  }
+  return [];
+}
+
 // 搜索视频（简化版，未做复杂签名，仅适配公开接口，如果后�?B 站更改规则可能需要调整）�?
 // https://github.com/SocialSisterYi/bilibili-API-collect/blob/master/docs/search/search_type.md
 interface SearchResultItem {
@@ -1060,6 +1318,8 @@ interface SearchResultItem {
   pic: string;
   duration: string;
   author: string;
+  mid?: number;
+  upic?: string;
   play: number;
   video_review?: number;
   danmaku?: number;
@@ -1090,6 +1350,11 @@ export async function searchByType<T = any>(
     order?: string;
     duration?: number;
     tids?: number;
+    // 用户搜索参数
+    order_sort?: number;
+    user_type?: number;
+    // 专栏搜索参数
+    category_id?: number;
   }
 ): Promise<T[]> {
   if (!keyword.trim()) return [];
@@ -1100,11 +1365,32 @@ export async function searchByType<T = any>(
     keyword,
     page,
   };
+
+  // 视频搜索参数
   if (searchType === 'video') {
     if (options?.order) params.order = options.order;
     if (typeof options?.duration === 'number') params.duration = options.duration;
     if (typeof options?.tids === 'number' && options.tids > 0) params.tids = options.tids;
   }
+
+  // 用户搜索参数
+  if (searchType === 'bili_user') {
+    if (options?.order) params.order = options.order;
+    if (typeof options?.order_sort === 'number') params.order_sort = options.order_sort;
+    if (typeof options?.user_type === 'number' && options.user_type > 0) params.user_type = options.user_type;
+  }
+
+  // 直播搜索参数
+  if (searchType === 'live_room') {
+    if (options?.order) params.order = options.order;
+  }
+
+  // 专栏搜索参数
+  if (searchType === 'article') {
+    if (options?.order) params.order = options.order;
+    if (typeof options?.category_id === 'number' && options.category_id > 0) params.category_id = options.category_id;
+  }
+
   const json = await requestWbi<any>('/x/web-interface/wbi/search/type', params);
   if (json.code !== 0) {
     throw new Error(json.message || 'Search failed');
@@ -1152,6 +1438,8 @@ export async function searchVideos(
     title: stripSearchTitle(item.title),
     cover: normalizePic(item.pic),
     upName: item.author,
+    upMid: item.mid,
+    upFace: item.upic ? normalizePic(item.upic) : undefined,
     play: item.play,
     danmaku: (typeof item.video_review === 'number' ? item.video_review : item.danmaku) || 0,
     duration: parseDuration(item.duration),
@@ -1472,13 +1760,11 @@ export async function fetchVideoPlayUrl(options: {
   )) as PlayUrlResponse;
 
   if (json.code !== 0) {
-    console.warn('playurl error', json.message);
     return null;
   }
 
   const durl = json.data?.durl;
   if (!durl || durl.length === 0) {
-    console.warn('playurl returned no durl', JSON.stringify(json));
     return null;
   }
 
@@ -1514,11 +1800,9 @@ export async function fetchVideoPlayUrlDetail(options: {
     referer
   )) as PlayUrlResponse;
 
-  console.log('[playurl][detail] response code:', json.code, 'accept_quality:', json.data?.accept_quality, 'support_formats:', (json.data as any)?.support_formats?.map((f: any) => f.quality));
 
   if (json.code !== 0) {
     try {
-      console.warn('[playurl][detail] code!=0', { code: (json as any)?.code, msg: (json as any)?.message, qn, cid, bvid });
     } catch {}
     return { url: null, qualities: [], currentQn: qn };
   }
@@ -1600,7 +1884,6 @@ export async function fetchVideoPlayUrlForNative(options: {
   // });
 
   if (json.code !== 0) {
-    console.warn('[fetchVideoPlayUrlForNative] error:', json.message);
     return { url: null, qualities: [], currentQn: qn };
   }
 
@@ -1672,16 +1955,7 @@ export async function fetchVideoPlayDash(options: {
     referer
   )) as PlayUrlResponse;
 
-  // console.log('[fetchVideoPlayDash] response:', {
-  //   code: (json as any)?.code,
-  //   hasData: !!(json as any)?.data,
-  //   hasDash: !!((json as any)?.data?.dash),
-  //   videoCount: (json as any)?.data?.dash?.video?.length || 0,
-  //   audioCount: (json as any)?.data?.dash?.audio?.length || 0,
-  // });
-
   if ((json as any)?.code !== 0) {
-    console.warn('[fetchVideoPlayDash] error:', (json as any)?.message);
     return { dash: null, acceptQuality: [], supportFormats: [] };
   }
 
@@ -1892,6 +2166,34 @@ export async function reportWatchProgress(options: {
   return true;
 }
 
+// 视频快照 (Videoshot)：获取视频全长缩略图拼图信息
+// https://socialsisteryi.github.io/bilibili-API-collect/docs/video/snapshot.html
+export interface VideoShotResponse {
+  pvdata: string;
+  img_x_len: number;
+  img_y_len: number;
+  img_x_size: number;
+  img_y_size: number;
+  image: string[];
+  index: number[];
+}
+
+export async function fetchVideoSnapshot(options: {
+  bvid?: string;
+  aid?: number;
+  cid?: number;
+}): Promise<VideoShotResponse | null> {
+  const { bvid, aid, cid } = options;
+  const params: Record<string, any> = { index: 1 };
+  if (bvid) params.bvid = bvid;
+  if (aid) params.aid = aid;
+  if (cid) params.cid = cid;
+
+  const json = await request<any>('/x/player/videoshot', params);
+  if (json.code !== 0) return null;
+  return json.data || null;
+}
+
 export async function fetchBgmDetail(musicId: string): Promise<any | null> {
   const mid = String(musicId || '').trim();
   if (!mid) return null;
@@ -2034,7 +2336,6 @@ export async function fetchDanmakuXml(cid: number): Promise<string> {
     }
     return decodeUtf8(inflated);
   } catch (e) {
-    console.warn('fetchDanmakuXml inflate failed, fallback to directText', e);
     return directText;
   }
 }
@@ -2544,19 +2845,95 @@ export type UserRelationStat = {
   following: number;
   follower: number;
   likes?: number; // 获赞总数
+  // 与当前登录账号的关系（需要登录；未登录/失败时可能为 undefined）
+  isFollowing?: boolean;
+  isFollowedBy?: boolean;
+  isMutual?: boolean;
 };
+
+export type UserRelationWithMe = {
+  mid: number;
+  attribute: number;
+  beAttribute?: number;
+  isFollowing: boolean;
+  isFollowedBy: boolean;
+  isMutual: boolean;
+};
+
+// 获取我与目标用户的关注关系（需登录）：/x/space/acc/relation?mid=
+export async function fetchUserRelationWithMe(mid: number): Promise<UserRelationWithMe | null> {
+  const m = Number(mid);
+  if (!Number.isFinite(m) || m <= 0) return null;
+
+  // 这个接口在未登录时通常会返回 -101，因此这里直接软失败
+  try {
+    const json = await request<any>(
+      '/x/space/acc/relation',
+      { mid: m },
+      {
+        // 该接口对 Referer/UA 更敏感，使用空间页 Referer 能显著降低 412 风控概率
+        'Referer': `https://space.bilibili.com/${m}`,
+        'Origin': 'https://space.bilibili.com',
+        'User-Agent': 'Mozilla/5.0 (Linux; Android 13; Tablet) ExpoBilibiliPad/1.0',
+      }
+    );
+    if (!json || json.code !== 0) return null;
+    const d = json.data || {};
+    // 注意：该接口返回的 relation / be_relation 含义与字面不一致，按文档：
+    // - be_relation: 本用户对于目标用户
+    // - relation: 目标用户对于本用户
+    const myToTarget = Number(d.be_relation?.attribute ?? 0) || 0;
+    const targetToMe = Number(d.relation?.attribute ?? 0) || 0;
+    // attribute：1=悄悄关注, 2=关注, 6=互粉…（按位判断，兼容悄悄关注）
+    const isFollowing = (myToTarget & 2) === 2 || (myToTarget & 1) === 1;
+    const isFollowedBy = (targetToMe & 2) === 2 || (targetToMe & 1) === 1;
+    const isMutual = isFollowing && isFollowedBy;
+    return { mid: m, attribute: myToTarget, beAttribute: targetToMe, isFollowing, isFollowedBy, isMutual };
+  } catch {
+    return null;
+  }
+}
+
+async function setUserFollow(fid: number, follow: boolean): Promise<boolean> {
+  const f = Number(fid);
+  if (!Number.isFinite(f) || f <= 0) throw new Error('fid 无效');
+
+  const { csrf } = await requireCsrfAndCookie();
+  const body = new URLSearchParams({
+    fid: String(f),
+    act: follow ? '1' : '2',
+    re_src: '11',
+    csrf,
+  });
+
+  const json = await requestPostForm<any>('/x/relation/modify', body, {
+    referer: `https://space.bilibili.com/${f}`,
+    origin: 'https://space.bilibili.com',
+  });
+  if (!json || json.code !== 0) {
+    throw new Error(json?.message || (follow ? '关注失败' : '取消关注失败'));
+  }
+  return true;
+}
+
+// 关注用户（需登录）：POST /x/relation/modify act=1
+export async function followUser(mid: number): Promise<boolean> {
+  return setUserFollow(mid, true);
+}
+
+// 取消关注（需登录）：POST /x/relation/modify act=2
+export async function unfollowUser(mid: number): Promise<boolean> {
+  return setUserFollow(mid, false);
+}
 
 // 关注列表（需登录）：/x/relation/followings?vmid=&pn=&ps=&order=desc
 export async function fetchFollowings(vmid: number, pn = 1, ps = 50): Promise<FollowingItem[]> {
   if (!vmid) return [];
   const json = await request<any>('/x/relation/followings', { vmid, pn, ps, order: 'desc' });
-  try { console.log('[fetchFollowings] code', json?.code, 'count', json?.data?.list?.length); } catch {}
   if (json.code !== 0) {
-    try { console.log('[fetchFollowings] code!=0', json?.message); } catch {}
     return [];
   }
   const list = json.data?.list || [];
-  try { console.log('[fetchFollowings] list length', list.length); } catch {}
   return list.map((it: any) => ({ mid: it.mid, uname: it.uname, face: normalizePic(it.face), sign: it.sign }));
 }
 
@@ -2571,7 +2948,6 @@ export async function fetchSpaceVideos(mid: number, pn = 1, ps = 30): Promise<Vi
     const json = await requestWbi<any>('/x/space/wbi/arc/search', { mid: m, pn, ps, order: 'pubdate' });
     if (json?.code === 0 && json?.data?.list?.vlist?.length > 0) {
       const vlist: any[] = json.data.list.vlist;
-      try { console.log('[fetchSpaceVideos] WBI success, count:', vlist.length); } catch {}
       return vlist.map((v) => ({
         aid: Number(v.aid) || 0,
         bvid: String(v.bvid || ''),
@@ -2591,7 +2967,6 @@ export async function fetchSpaceVideos(mid: number, pn = 1, ps = 30): Promise<Vi
       });
     }
   } catch (e) {
-    try { console.log('[fetchSpaceVideos] WBI failed:', e); } catch {}
   }
 
   // 方法2: 普通 Web 接口（不需要签名）
@@ -2615,7 +2990,6 @@ export async function fetchSpaceVideos(mid: number, pn = 1, ps = 30): Promise<Vi
       const json = await res.json();
       if (json?.code === 0 && json?.data?.list?.vlist?.length > 0) {
         const vlist: any[] = json.data.list.vlist;
-        try { console.log('[fetchSpaceVideos] Web API success, count:', vlist.length); } catch {}
         return vlist.map((v) => ({
           aid: Number(v.aid) || 0,
           bvid: String(v.bvid || ''),
@@ -2636,13 +3010,11 @@ export async function fetchSpaceVideos(mid: number, pn = 1, ps = 30): Promise<Vi
       }
     }
   } catch (e) {
-    try { console.log('[fetchSpaceVideos] Web API failed:', e); } catch {}
   }
 
   // 方法3: Fallback 到动态空间接口（数据不完整，可能缺少 aid）
   try {
     const fb = await fetchDynamicSpace(m);
-    try { console.log('[fetchSpaceVideos] fallback to dynamic feed, count:', fb.items.length); } catch {}
     // 尝试补全 aid（通过视频详情接口）
     const itemsWithAid = await Promise.all(
       fb.items.slice(0, 30).map(async (item) => {
@@ -2664,7 +3036,6 @@ export async function fetchSpaceVideos(mid: number, pn = 1, ps = 30): Promise<Vi
     );
     return itemsWithAid;
   } catch (e) {
-    try { console.log('[fetchSpaceVideos] dynamic feed fallback failed:', e); } catch {}
     return [];
   }
 }
@@ -2688,7 +3059,6 @@ export async function fetchUserSpaceInfo(mid: number): Promise<UserSpaceInfo | n
       const level = typeof d?.level === 'number' ? d.level : undefined;
       const official = d?.official;
       const officialTitle = official?.title ? String(official.title).trim() : undefined;
-      try { console.log('[fetchUserSpaceInfo] WBI success, topPhoto:', topPhoto); } catch {}
       return {
         mid: m,
         name: name || `UID ${m}`,
@@ -2701,12 +3071,10 @@ export async function fetchUserSpaceInfo(mid: number): Promise<UserSpaceInfo | n
       };
     }
   } catch (e) {
-    try { console.log('[fetchUserSpaceInfo] WBI failed:', e); } catch {}
   }
 
   // 回退到普通 API
   const json = await request<any>('/x/space/acc/info', { mid: m });
-  try { console.log('[fetchUserSpaceInfo] fallback response keys', json?.data ? Object.keys(json.data) : 'no data'); } catch {}
   if (json?.code === 0 && json?.data) {
     const d = json.data || {};
     const name = String(d?.name || d?.uname || '').trim();
@@ -2721,7 +3089,6 @@ export async function fetchUserSpaceInfo(mid: number): Promise<UserSpaceInfo | n
       ''
     ).trim();
     const topPhoto = topPhotoRaw ? normalizePic(topPhotoRaw) : undefined;
-    try { console.log('[fetchUserSpaceInfo] fallback topPhoto:', topPhoto); } catch {}
     const sign = String(d?.sign || '').trim() || undefined;
     const sex = String(d?.sex || '').trim() || undefined;
     const level = typeof d?.level === 'number' ? d.level : (typeof d?.level === 'string' ? Number(d.level) : undefined);
@@ -2749,7 +3116,6 @@ export async function fetchUserSpaceInfo(mid: number): Promise<UserSpaceInfo | n
     if (items.length > 0) {
       const author = items[0]?.modules?.module_author;
       if (author?.name) {
-        try { console.log('[fetchUserSpaceInfo] fallback to dynamic feed'); } catch {}
         return {
           mid: m,
           name: author.name,
@@ -2763,7 +3129,6 @@ export async function fetchUserSpaceInfo(mid: number): Promise<UserSpaceInfo | n
       }
     }
   } catch (e) {
-    try { console.log('[fetchUserSpaceInfo] dynamic feed fallback failed', e); } catch {}
   }
 
   return null;
@@ -2775,6 +3140,13 @@ export async function fetchUserRelationStat(mid: number): Promise<UserRelationSt
   const json = await request<any>('/x/relation/stat', { vmid: m });
   if (!json || json.code !== 0) return null;
   const d = json.data || {};
+
+  // 尝试补充 “与我关系”（关注/被关注/互关），不影响主流程
+  let withMe: UserRelationWithMe | null = null;
+  try {
+    withMe = await fetchUserRelationWithMe(m);
+  } catch {}
+
   // 获赞数不在 relation/stat 接口中，从用户详情接口获取
   let likes: number | undefined = undefined;
   try {
@@ -2787,6 +3159,13 @@ export async function fetchUserRelationStat(mid: number): Promise<UserRelationSt
     following: Number(d?.following ?? 0) || 0,
     follower: Number(d?.follower ?? 0) || 0,
     likes,
+    ...(withMe
+      ? {
+          isFollowing: withMe.isFollowing,
+          isFollowedBy: withMe.isFollowedBy,
+          isMutual: withMe.isMutual,
+        }
+      : {}),
   };
 }
 
@@ -2959,13 +3338,18 @@ interface UpCardResponse {
   };
 }
 
-export async function fetchUpStats(mid: number): Promise<{ fans: number }> {
+export async function fetchUpStats(mid: number): Promise<{ fans: number; name?: string; face?: string; archiveCount?: number }> {
   const json = await request<UpCardResponse>('/x/web-interface/card', { mid });
   if (json.code !== 0) {
     throw new Error(json.message || 'Failed to load up stats');
   }
-  const fans = json.data?.card?.fans ?? 0;
-  return { fans };
+  const card = json.data?.card as any;
+  return { 
+    fans: card?.fans ?? 0,
+    name: card?.name,
+    face: card?.face ? normalizePic(card.face) : undefined,
+    archiveCount: (json.data as any)?.archive_count,
+  };
 }
 
 // 检测登录状态：/x/web-interface/nav
@@ -3031,15 +3415,19 @@ export async function checkLogin(): Promise<{
   vipLabel?: string;
 }> {
   const json = await request<any>('/x/web-interface/nav', { ts: Date.now() });
+  console.log('[checkLogin] API response:', JSON.stringify(json));
   if (json.code !== 0) {
     return { isLogin: false };
   }
   const data = json.data || {};
+  console.log('[checkLogin] data.isLogin:', data.isLogin, 'data.mid:', data.mid);
   const vip = data.vip || {};
   const vipType = typeof data.vipType === 'number' ? data.vipType : (typeof vip.type === 'number' ? vip.type : undefined);
   const vipStatus = typeof data.vipStatus === 'number' ? data.vipStatus : (typeof vip.status === 'number' ? vip.status : undefined);
   const vipLabel = (data.vip_label && data.vip_label.text) || (vip.label && vip.label.text) || undefined;
-  return { isLogin: !!data.isLogin, uname: data.uname, mid: data.mid, face: data?.face, vipStatus, vipType, vipLabel };
+  const faceRaw = typeof data.face === 'string' ? data.face.trim() : '';
+  const face = faceRaw ? normalizePic(faceRaw) : undefined;
+  return { isLogin: !!data.isLogin, uname: data.uname, mid: data.mid, face, vipStatus, vipType, vipLabel };
 }
 
 export async function fetchUserNav(): Promise<{
@@ -3216,8 +3604,10 @@ export async function fetchVideoRelated(options: { bvid?: string; aid?: number; 
     aid: Number(it.aid) || 0,
     bvid: it.bvid || '',
     title: it.title || '',
-    cover: (typeof it.pic === 'string' && it.pic.startsWith('http')) ? it.pic : (typeof it.pic === 'string' ? `https:${it.pic}` : ''),
+    cover: normalizePic(it.pic),
     upName: (it.owner && it.owner.name) || '',
+    upMid: (it.owner && it.owner.mid) || undefined,
+    upFace: (it.owner && it.owner.face) ? normalizePic(it.owner.face) : undefined,
     play: (it.stat && typeof it.stat.view === 'number') ? it.stat.view : 0,
     danmaku: (it.stat && typeof it.stat.danmaku === 'number') ? it.stat.danmaku : 0,
     duration: typeof it.duration === 'number' ? it.duration : 0,
@@ -3283,7 +3673,6 @@ export async function fetchSpaceArticles(mid: number, pn = 1, ps = 30, sort: 'pu
       total: Number(json.data?.count || 0),
     };
   } catch (e) {
-    console.warn('[fetchSpaceArticles] error:', e);
     return { list: [], total: 0 };
   }
 }
@@ -3322,7 +3711,6 @@ export async function fetchArticleLists(mid: number, sort = 0): Promise<ArticleL
       updateTime: Number(item.update_time || 0),
     })).filter((item: ArticleListItem) => item.id > 0 && item.name);
   } catch (e) {
-    console.warn('[fetchArticleLists] error:', e);
     return [];
   }
 }
@@ -3350,7 +3738,6 @@ export async function fetchCoinVideos(vmid: number): Promise<VideoCard[]> {
       tag: String(v.tname || ''),
     })).filter((v: VideoCard) => v.bvid);
   } catch (e) {
-    console.warn('[fetchCoinVideos] error:', e);
     return [];
   }
 }
@@ -3378,7 +3765,6 @@ export async function fetchLikeVideos(vmid: number): Promise<VideoCard[]> {
       tag: String(v.tname || ''),
     })).filter((v: VideoCard) => v.bvid);
   } catch (e) {
-    console.warn('[fetchLikeVideos] error:', e);
     return [];
   }
 }
@@ -3458,7 +3844,6 @@ export async function fetchSpaceSettings(mid: number): Promise<SpaceSettings | n
       } : null,
     };
   } catch (e) {
-    console.warn('[fetchSpaceSettings] error:', e);
     return null;
   }
 }
@@ -3530,7 +3915,6 @@ export async function fetchSpaceCollections(mid: number, pn = 1, ps = 30): Promi
       total: list.length,
     };
   } catch (e) {
-    console.warn('[fetchSpaceCollections] error:', e);
     return { list: [], total: 0 };
   }
 }
@@ -3568,7 +3952,6 @@ export async function fetchOfficialRole(mid: number): Promise<OfficialRoleInfo |
       name: official?.name ? String(official.name).trim() : undefined,
     };
   } catch (e) {
-    console.warn('[fetchOfficialRole] error:', e);
     return null;
   }
 }
@@ -3593,7 +3976,6 @@ export async function getSearchHotwords(limit = 10): Promise<HotSearchItem[]> {
       icon: item.icon ? String(item.icon).trim() : undefined,
     })).filter((item: HotSearchItem) => item.keyword);
   } catch (e) {
-    console.warn('[getSearchHotwords] error:', e);
     return [];
   }
 }
@@ -3616,7 +3998,6 @@ export async function getSearchDefault(): Promise<DefaultSearch | null> {
       url: json.data.url ? String(json.data.url).trim() : undefined,
     };
   } catch (e) {
-    console.warn('[getSearchDefault] error:', e);
     return null;
   }
 }
@@ -3649,7 +4030,6 @@ export async function getBangumiPlayUrl(params: { ep_id?: number; cid?: number; 
 
     return null;
   } catch (e) {
-    console.warn('[getBangumiPlayUrl] error:', e);
     return null;
   }
 }
@@ -3786,7 +4166,6 @@ export async function getBangumiDetail(params: { season_id?: number; ep_id?: num
     const json = await request<any>('/pgc/view/web/season', params);
 
     if (json.code !== 0 || !json.result) {
-      console.warn('[getBangumiDetail] API error:', json.code, json.message);
       return null;
     }
 
@@ -3908,8 +4287,133 @@ export async function getBangumiDetail(params: { season_id?: number; ep_id?: num
       record: r.record || '',
     };
   } catch (e) {
-    console.warn('[getBangumiDetail] error:', e);
     return null;
+  }
+}
+
+// ===================== 播放器信息 API =====================
+
+/**
+ * 视频分段章节信息
+ */
+export interface ViewPoint {
+  content: string;    // 分段章节名
+  from: number;       // 起始秒数
+  to: number;         // 结束秒数
+  type: number;       // 类型
+  imgUrl: string;     // 图片资源地址
+  logoUrl: string;    // logo URL
+  team_type: string;
+  team_name: string;
+}
+
+/**
+ * 背景音乐信息
+ */
+export interface BgmInfo {
+  music_id: string;   // 音乐 id
+  music_title: string; // 音乐标题
+  jump_url: string;   // 跳转 URL
+}
+
+/**
+ * 播放器信息（从 /x/player/wbi/v2 接口获取）
+ */
+export interface PlayerInfo {
+  /** 视频分段章节 */
+  viewPoints: ViewPoint[];
+  /** 背景音乐信息 */
+  bgmInfo: BgmInfo | null;
+  /** 上次观看时间点（毫秒） */
+  lastPlayTime: number;
+  /** 上次观看的 cid */
+  lastPlayCid: number;
+  /** 是否 360 全景视频 */
+  is360: boolean;
+  /** 是否充电专属视频 */
+  isUpowerExclusive: boolean;
+}
+
+/**
+ * 获取播放器信息（分段章节、BGM、续播进度等）
+ * 使用 /x/player/wbi/v2 接口（需要 WBI 签名）
+ * @param bvid 视频 bvid
+ * @param cid 视频 cid
+ * @returns PlayerInfo
+ */
+export async function fetchPlayerInfo(
+  bvid: string,
+  cid: number
+): Promise<PlayerInfo> {
+  const defaultResult: PlayerInfo = {
+    viewPoints: [],
+    bgmInfo: null,
+    lastPlayTime: 0,
+    lastPlayCid: 0,
+    is360: false,
+    isUpowerExclusive: false,
+  };
+
+  try {
+    if (!bvid || !cid) {
+      return defaultResult;
+    }
+
+    const { json } = await fetchJsonWithWbi(
+      '/x/player/wbi/v2',
+      { bvid, cid },
+      `https://www.bilibili.com/video/${bvid}`
+    );
+
+    if (!json || json.code !== 0) {
+      return defaultResult;
+    }
+
+    const data = json.data || {};
+
+    // 解析 view_points（分段章节）
+    const viewPointsRaw = data.view_points || [];
+    const viewPoints: ViewPoint[] = Array.isArray(viewPointsRaw)
+      ? viewPointsRaw.map((vp: any) => ({
+          content: String(vp.content || ''),
+          from: Number(vp.from) || 0,
+          to: Number(vp.to) || 0,
+          type: Number(vp.type) || 0,
+          imgUrl: vp.imgUrl ? normalizePic(vp.imgUrl) : '',
+          logoUrl: String(vp.logoUrl || ''),
+          team_type: String(vp.team_type || ''),
+          team_name: String(vp.team_name || ''),
+        }))
+      : [];
+
+    // 解析 bgm_info（背景音乐信息）
+    const bgmInfoRaw = data.bgm_info;
+    const bgmInfo: BgmInfo | null = bgmInfoRaw
+      ? {
+          music_id: String(bgmInfoRaw.music_id || ''),
+          music_title: String(bgmInfoRaw.music_title || ''),
+          jump_url: String(bgmInfoRaw.jump_url || ''),
+        }
+      : null;
+
+    // 解析续播信息
+    const lastPlayTime = Number(data.last_play_time) || 0;
+    const lastPlayCid = Number(data.last_play_cid) || 0;
+
+    // 解析其他信息
+    const is360 = Boolean(data.options?.is_360);
+    const isUpowerExclusive = Boolean(data.is_upower_exclusive);
+
+    return {
+      viewPoints,
+      bgmInfo,
+      lastPlayTime,
+      lastPlayCid,
+      is360,
+      isUpowerExclusive,
+    };
+  } catch (e) {
+    return defaultResult;
   }
 }
 
@@ -3955,7 +4459,6 @@ export async function fetchVideoSubtitles(
       author_mid: typeof s.author_mid === 'number' ? s.author_mid : undefined,
     }));
   } catch (e) {
-    console.warn('[fetchVideoSubtitles] error:', e);
     return [];
   }
 }
@@ -4056,13 +4559,11 @@ export async function fetchVideoSubtitlesWithRetry(
         await new Promise(resolve => setTimeout(resolve, 200));
       }
     } catch (e) {
-      console.warn(`[fetchVideoSubtitlesWithRetry] attempt ${i + 1} failed:`, e);
     }
   }
 
   // 如果没有获取到任何结果
   if (resultsByIdStr.size === 0) {
-    console.log('[fetchVideoSubtitlesWithRetry] no valid results after retries');
     return [];
   }
 
@@ -4120,20 +4621,17 @@ export async function fetchVideoSubtitle(
     const { json } = await fetchJsonWithWbi('/x/player/wbi/v2', listParams, referer);
 
       if (!json || json.code !== 0) {
-        console.warn('[fetchVideoSubtitle] get subtitle list failed:', json?.message);
         return null;
       }
 
       const subtitles = json?.data?.subtitle?.subtitles;
       if (!subtitles || !Array.isArray(subtitles)) {
-        console.warn('[fetchVideoSubtitle] no subtitles in response');
         return null;
       }
 
       // 找到对应的字幕
       const targetSub = subtitles.find((s: any) => Number(s.id) === Number(subtitleId) || s.id_str === String(subtitleId));
       if (!targetSub) {
-        console.warn('[fetchVideoSubtitle] subtitle not found');
         return null;
       }
 
@@ -4143,7 +4641,6 @@ export async function fetchVideoSubtitle(
     }
 
     if (!subtitleUrlFinal) {
-      console.warn('[fetchVideoSubtitle] subtitle_url is empty - AI subtitles may require login');
       return null;
     }
 
@@ -4164,13 +4661,11 @@ export async function fetchVideoSubtitle(
     });
 
     if (!response.ok) {
-      console.warn('[fetchVideoSubtitle] fetch failed:', response.status);
       return null;
     }
 
     const subtitleData = await response.json();
     if (!subtitleData || !Array.isArray(subtitleData.body)) {
-      console.warn('[fetchVideoSubtitle] invalid subtitle format');
       return null;
     }
 
@@ -4180,7 +4675,6 @@ export async function fetchVideoSubtitle(
       content: String(line.content || ''),
     }));
   } catch (e) {
-    console.warn('[fetchVideoSubtitle] error:', e);
     return null;
   }
 }
@@ -4194,7 +4688,6 @@ export async function fetchSubtitleByUrl(
 ): Promise<Array<{ from: number; to: number; content: string }> | null> {
   try {
     if (!subtitleUrl) {
-      console.warn('[fetchSubtitleByUrl] empty subtitleUrl');
       return null;
     }
     const referer = bvid ? `https://www.bilibili.com/video/${bvid}` : 'https://www.bilibili.com';
@@ -4214,13 +4707,11 @@ export async function fetchSubtitleByUrl(
     });
 
     if (!response.ok) {
-      console.warn('[fetchSubtitleByUrl] fetch failed:', response.status);
       return null;
     }
 
     const subtitleData = await response.json();
     if (!subtitleData || !Array.isArray(subtitleData.body)) {
-      console.warn('[fetchSubtitleByUrl] invalid subtitle format');
       return null;
     }
 
@@ -4230,7 +4721,6 @@ export async function fetchSubtitleByUrl(
       content: String(line.content || ''),
     }));
   } catch (e) {
-    console.warn('[fetchSubtitleByUrl] error:', e);
     return null;
   }
 }
@@ -4243,6 +4733,63 @@ const COOKIE_REFRESH_PUBLIC_KEY = {
   n: 'y4HdjgJHBlbaBN04VERG4qNBIFHP6a3GozCl75AihQloSWCXC5HDNgyinEnhaQ_4-gaMud_GF50elYXLlCToR9se9Z8z433U3KjM-3Yx7ptKkmQNAMggQwAVKgq3zYAoidNEWuxpkY_mAitTSRLnsJW-NCTa0bqBFF6Wm1MxgfE',
   e: 'AQAB',
 };
+
+function base64UrlToUint8Array(input: string): Uint8Array {
+  const normalized = (input || '').replace(/-/g, '+').replace(/_/g, '/');
+  const pad = normalized.length % 4;
+  const base64 = pad ? normalized + '='.repeat(4 - pad) : normalized;
+
+  // Self-contained base64 decoder (avoid Buffer/atob availability differences across RN/web/node).
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const clean = base64.replace(/=+$/, '');
+  const out: number[] = [];
+
+  let buffer = 0;
+  let bits = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const c = clean.charAt(i);
+    const idx = chars.indexOf(c);
+    if (idx < 0) continue;
+    buffer = (buffer << 6) | idx;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push((buffer >> bits) & 0xff);
+    }
+  }
+
+  return Uint8Array.from(out);
+}
+
+function tryGenerateCorrespondPathWithForge(timestamp: number): string | null {
+  try {
+    const data = `refresh_${timestamp}`;
+
+    const nBytes = base64UrlToUint8Array(COOKIE_REFRESH_PUBLIC_KEY.n);
+    const eBytes = base64UrlToUint8Array(COOKIE_REFRESH_PUBLIC_KEY.e);
+    const nHex = Array.from(nBytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+    const eHex = Array.from(eBytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+    const n = new forge.jsbn.BigInteger(nHex, 16);
+    const e = new forge.jsbn.BigInteger(eHex, 16);
+    const publicKey = forge.pki.rsa.setPublicKey(n, e);
+
+    const md = forge.md.sha256.create();
+    const mgf1 = (forge as any).mgf1?.create
+      ? (forge as any).mgf1.create(md)
+      : (forge as any).mgf?.mgf1?.create
+        ? (forge as any).mgf.mgf1.create(md)
+        : undefined;
+
+    const encryptedBytes = publicKey.encrypt(data, 'RSA-OAEP', {
+      md,
+      ...(mgf1 ? { mgf1 } : {}),
+    });
+
+    return forge.util.bytesToHex(encryptedBytes);
+  } catch (e) {
+    return null;
+  }
+}
 
 /**
  * 检查 Cookie 是否需要刷新
@@ -4317,8 +4864,11 @@ async function generateCorrespondPath(timestamp: number): Promise<string> {
         .join('');
     }
   } catch (e) {
-    console.warn('[generateCorrespondPath] Web Crypto API not available:', e);
   }
+
+  // 使用纯 JS 的 node-forge 在本地完成 RSA-OAEP(SHA-256) 加密，避免依赖外部云函数
+  const forgePath = tryGenerateCorrespondPathWithForge(timestamp);
+  if (forgePath) return forgePath;
 
   // 降级方案：调用 Vercel 云函数
   try {
@@ -4330,7 +4880,6 @@ async function generateCorrespondPath(timestamp: number): Promise<string> {
       }
     }
   } catch (e) {
-    console.warn('[generateCorrespondPath] Vercel fallback failed:', e);
   }
 
   throw new Error('generateCorrespondPath: no available encryption method');
@@ -4391,6 +4940,7 @@ async function doRefreshCookie(refreshCsrf: string, refreshToken: string): Promi
       'Referer': 'https://www.bilibili.com',
       ...(cookie ? { 'Cookie': cookie } : {}),
     },
+    body: body.toString(),
     credentials: 'omit',
   });
 
@@ -4398,8 +4948,6 @@ async function doRefreshCookie(refreshCsrf: string, refreshToken: string): Promi
     throw new Error(`doRefreshCookie failed: ${res.status}`);
   }
 
-  // 从响应头提取新的 Cookie
-  const setCookieHeaders = res.headers.get('set-cookie') || '';
   const json = await res.json();
 
   if (json.code !== 0) {
@@ -4408,22 +4956,42 @@ async function doRefreshCookie(refreshCsrf: string, refreshToken: string): Promi
 
   const newRefreshToken = json.data?.refresh_token || '';
 
-  // 解析 set-cookie 并合并
-  // 注意: React Native 的 fetch 可能无法获取 set-cookie，需要特殊处理
-  let newCookies = cookie;
-  if (setCookieHeaders) {
-    const newCookieMap = { ...cookieMap };
-    // 简单解析 set-cookie (可能需要更复杂的解析)
-    setCookieHeaders.split(',').forEach((part) => {
-      const cookiePart = part.split(';')[0].trim();
-      const [key, ...valueParts] = cookiePart.split('=');
-      if (key && valueParts.length > 0) {
-        newCookieMap[key.trim()] = valueParts.join('=');
-      }
-    });
-    newCookies = stringifyCookieMap(newCookieMap);
+  // 从响应头提取新的 Cookie（部分 RN fetch 实现可能无法读取 set-cookie）
+  const setCookieHeader = res.headers.get('set-cookie') || res.headers.get('Set-Cookie') || '';
+
+  // 部分接口可能在响应体内返回 cookie_info（兜底；如果没有则依赖 set-cookie）
+  const cookieInfo: Array<{ name: string; value: string }> = json.data?.cookie_info?.cookies || [];
+
+  const mergedCookieMap = { ...cookieMap };
+  let observed = false;
+
+  const applyCookie = (name: string | undefined, value: string | undefined) => {
+    if (!name || !value) return;
+    mergedCookieMap[name] = value;
+    observed = true;
+  };
+
+  if (setCookieHeader) {
+    // Parse each cookie start: "<name>=<value>;" possibly joined by commas.
+    // We only take the first "name=value" pair of each Set-Cookie entry; attributes are ignored.
+    const re = /(?:^|,)\s*([^=;,\s]+)=([^;]*)/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(setCookieHeader))) {
+      applyCookie(m[1]?.trim(), m[2]);
+    }
   }
 
+  if (Array.isArray(cookieInfo) && cookieInfo.length > 0) {
+    cookieInfo.forEach((c) => applyCookie(c?.name, c?.value));
+  }
+
+  if (!observed) {
+    // We got a successful JSON response, but cannot observe updated cookies in this runtime.
+    // Without new cookies, the refresh is effectively unusable (and may even invalidate old refresh_token if confirmed).
+    throw new Error('doRefreshCookie: set-cookie not accessible in this runtime');
+  }
+
+  const newCookies = stringifyCookieMap(mergedCookieMap);
   return { newCookies, newRefreshToken };
 }
 
@@ -4452,7 +5020,6 @@ async function confirmRefresh(oldRefreshToken: string, newCookie: string): Promi
   });
 
   if (!res.ok) {
-    console.warn('[confirmRefresh] failed:', res.status);
     return false;
   }
 
@@ -4478,7 +5045,6 @@ export async function saveRefreshToken(token: string): Promise<void> {
   try {
     setString(Keys.refreshToken, token);
   } catch (e) {
-    console.warn('[saveRefreshToken] error:', e);
   }
 }
 
@@ -4491,7 +5057,6 @@ export async function clearAllCredentials(): Promise<void> {
     remove(Keys.refreshToken);
     clearCookieCache();
   } catch (e) {
-    console.warn('[clearAllCredentials] error:', e);
   }
 }
 
@@ -4526,8 +5091,6 @@ export async function performCookieRefresh(): Promise<'success' | 'not_needed' |
     // 3. 获取 refresh_token
     const refreshToken = await getRefreshToken();
     if (!refreshToken) {
-      console.warn('[performCookieRefresh] no refresh_token, clearing credentials');
-      await clearAllCredentials();
       return 'refresh_failed';
     }
 
@@ -4552,15 +5115,12 @@ export async function performCookieRefresh(): Promise<'success' | 'not_needed' |
 
     return 'success';
   } catch (e: any) {
-    console.warn('[performCookieRefresh] error:', e);
 
     // 判断是网络错误还是业务错误
     if (e?.message?.includes('Network') || e?.message?.includes('fetch') || e?.name === 'TypeError') {
       return 'network_error';
     }
 
-    // 刷新失败，清除凭证
-    await clearAllCredentials();
     return 'refresh_failed';
   }
 }
@@ -4591,19 +5151,16 @@ export async function fetchSplashList(): Promise<SplashImage[]> {
       }
     );
     if (!res.ok) {
-      console.warn('[fetchSplashList] request failed:', res.status);
       return [];
     }
 
     const json = await res.json();
     if (json.code !== 0) {
-      console.warn('[fetchSplashList] API error:', json.code, json.message);
       return [];
     }
 
     const data = json.data;
     if (!data || !data.pic) {
-      console.warn('[fetchSplashList] no image data');
       return [];
     }
 
@@ -4614,7 +5171,33 @@ export async function fetchSplashList(): Promise<SplashImage[]> {
       },
     ];
   } catch (e) {
-    console.warn('[fetchSplashList] error:', e);
     return [];
   }
+}
+
+/**
+ * 获取排行榜视频列表
+ * 文档: https://socialsisteryi.github.io/bilibili-API-collect/docs/video_ranking/ranking.html
+ * @param rid 分区 tid, 0 为全站
+ * @param type 榜单类型 (all: 全站, origin: 原创, rookie: 新人)
+ */
+export async function fetchRankingVideos(rid = 0, type = 'all'): Promise<VideoCard[]> {
+  const json = await request<any>('/x/web-interface/ranking/v2', { rid, type });
+  if (json.code !== 0) {
+    throw new Error(json.message || 'Failed to load ranking videos');
+  }
+  const list = json.data?.list || [];
+  return list.map((v: any) => ({
+    aid: v.aid,
+    bvid: v.bvid,
+    title: v.title,
+    cover: normalizePic(v.pic),
+    upName: v.owner?.name || '',
+    upMid: v.owner?.mid,
+    upFace: v.owner?.face ? normalizePic(v.owner.face) : undefined,
+    play: typeof v.stat?.view === 'number' ? v.stat.view : 0,
+    danmaku: typeof v.stat?.danmaku === 'number' ? v.stat.danmaku : 0,
+    duration: typeof v.duration === 'number' ? v.duration : 0,
+    tag: v.tname || '',
+  }));
 }

@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, StyleSheet, useWindowDimensions } from 'react-native';
+import { View, StyleSheet, useWindowDimensions, Alert } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useGlobalPlayerActions } from '../context/GlobalPlayerContext';
+import { useGlobalIsland } from '../context/GlobalIslandContext';
 import { colors } from '../theme/colors';
 import type { RootStackParamList } from '../navigation/RootNavigator';
-import { fetchSpaceVideos, fetchUserRelationStat, fetchUserSpaceInfo, fetchTopVideo, fetchMasterpieceVideos, fetchSpaceNotice, fetchSpaceArticles, fetchArticleLists, fetchFavFolders, fetchCoinVideos, fetchLikeVideos, fetchSpaceCollections, fetchSpaceSettings } from '../api/bilibili';
+import { fetchSpaceVideos, fetchUserRelationStat, fetchUserSpaceInfo, fetchTopVideo, fetchMasterpieceVideos, fetchSpaceNotice, fetchSpaceArticles, fetchArticleLists, fetchFavFolders, fetchCoinVideos, fetchLikeVideos, fetchSpaceCollections, fetchSpaceSettings, followUser, unfollowUser } from '../api/bilibili';
 import type { VideoCard } from '../types/video';
 import type { SpaceArticleItem, ArticleListItem, VideoCollectionItem, SpaceSettings } from '../api/bilibili';
 import DarkProfile from './user/space/DarkProfile';
@@ -22,6 +24,8 @@ function formatCount(n: number) {
 export default function UserSpaceScreen() {
   const route = useRoute<Route>();
   const navigation = useNavigation<Navigation>();
+  const { openVideo } = useGlobalPlayerActions();
+  const { showIsland } = useGlobalIsland();
   const { width } = useWindowDimensions();
 
   const mid = Number(route.params?.mid);
@@ -44,6 +48,7 @@ export default function UserSpaceScreen() {
   const [collections, setCollections] = useState<VideoCollectionItem[]>([]);
   const [spaceSettings, setSpaceSettings] = useState<SpaceSettings | null>(null);
   const [activeTab, setActiveTab] = useState<string>('主页');
+  const [followPending, setFollowPending] = useState(false);
 
   const title = useMemo(() => {
     const name = String(profile?.name || '').trim();
@@ -102,9 +107,9 @@ export default function UserSpaceScreen() {
 
   const handlePressVideo = useCallback(
     (video: VideoCard) => {
-      navigation.push('VideoDetail', { video });
+      openVideo(video);
     },
-    [navigation]
+    [openVideo]
   );
 
   // 最近视频（去掉置顶）
@@ -112,10 +117,57 @@ export default function UserSpaceScreen() {
     return videos.length > 1 ? videos.slice(1) : [];
   }, [videos]);
 
-  const handlePressFollow = useCallback(() => {
-    // TODO: 实现关注功能
-    console.log('关注功能待实现');
-  }, []);
+  const isFollowing = !!relation?.isFollowing;
+  const isMutual = !!relation?.isMutual;
+  const handleToggleFollow = useCallback(async () => {
+    if (!Number.isFinite(mid) || mid <= 0) return;
+    if (followPending) return;
+
+    const next = !isFollowing;
+    const doToggle = async () => {
+      setFollowPending(true);
+      // optimistic UI
+      setRelation((prev) => {
+        const base = prev || { following: 0, follower: 0, likes: undefined };
+        const follower = Math.max(0, (Number(base.follower) || 0) + (next ? 1 : -1));
+        return { ...base, follower, isFollowing: next };
+      });
+
+      try {
+        if (next) {
+          await followUser(mid);
+          showIsland({ type: 'success', title: '关注成功', icon: 'account-plus' });
+        } else {
+          await unfollowUser(mid);
+          showIsland({ type: 'info', title: '已取消关注', icon: 'account-remove' });
+        }
+      } catch (e: any) {
+        // rollback
+        setRelation((prev) => (prev ? { ...prev, isFollowing: !next, follower: Math.max(0, (Number(prev.follower) || 0) + (next ? -1 : 1)) } : prev));
+        const msg = String(e?.message || e || (next ? '关注失败' : '取消关注失败'));
+        if (msg.includes('需要登录')) {
+          Alert.alert('需要登录', '关注/取消关注需要先登录账号。', [
+            { text: '取消', style: 'cancel' },
+            { text: '去登录', onPress: () => navigation.navigate('Account') },
+          ]);
+          return;
+        }
+        Alert.alert('操作失败', msg);
+      } finally {
+        setFollowPending(false);
+      }
+    };
+
+    if (!next) {
+      Alert.alert('取消关注', '确定要取消关注该 UP 吗？', [
+        { text: '点错了', style: 'cancel' },
+        { text: '取消关注', style: 'destructive', onPress: doToggle },
+      ]);
+      return;
+    }
+
+    doToggle();
+  }, [mid, followPending, isFollowing, navigation, showIsland]);
 
   const handlePressMessage = useCallback(() => {
     // TODO: 实现私信功能
@@ -146,8 +198,11 @@ export default function UserSpaceScreen() {
         collections={collections}
         spaceSettings={spaceSettings}
         activeTab={activeTab}
+        isFollowing={isFollowing}
+        isMutual={isMutual}
+        followPending={followPending}
         onPressVideo={handlePressVideo}
-        onPressFollow={handlePressFollow}
+        onPressFollow={handleToggleFollow}
         onPressMessage={handlePressMessage}
         onTabChange={(tab) => {
           setActiveTab(tab);

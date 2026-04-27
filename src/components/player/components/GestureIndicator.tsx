@@ -1,28 +1,31 @@
-/**
- * 手势指示器组件
- * Material 3 无彩色风格
- * 显示音量、亮度、快进/快退的反馈
- */
-
 import React, { useEffect } from 'react';
-import { Text } from 'react-native';
+import { View, TextInput } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
   withTiming,
+  useAnimatedProps,
 } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import type { GestureIndicatorProps } from '../types';
 import { indicatorStyles as styles } from '../styles';
 import { TIMING, COLORS } from '../constants';
 
+const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
+const AnimatedIonicons = Animated.createAnimatedComponent(Ionicons);
+
 export const GestureIndicator: React.FC<GestureIndicatorProps> = ({
   type,
   value,
-  seekDelta = 0,
+  seekDelta,
   visible,
 }) => {
   const opacity = useSharedValue(visible ? 1 : 0);
+  const valueSV = useSharedValue(0);
+  const seekDeltaSV = useSharedValue(0);
+
+  const resolvedValue = typeof value === 'number' ? valueSV : value;
+  const resolvedSeekDelta = typeof seekDelta === 'number' ? seekDeltaSV : seekDelta;
 
   useEffect(() => {
     opacity.value = withTiming(visible ? 1 : 0, {
@@ -30,45 +33,91 @@ export const GestureIndicator: React.FC<GestureIndicatorProps> = ({
     });
   }, [visible, opacity]);
 
+  useEffect(() => {
+    if (typeof value === 'number') {
+      valueSV.value = value;
+    }
+  }, [value, valueSV]);
+
+  useEffect(() => {
+    if (typeof seekDelta === 'number') {
+      seekDeltaSV.value = seekDelta;
+    }
+  }, [seekDelta, seekDeltaSV]);
+
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: opacity.value,
   }));
 
+  // 动态计算进度条高度
+  const fillStyle = useAnimatedStyle(() => ({
+    height: `${Math.round(resolvedValue.value * 100)}%`,
+  }));
+
+  // 动态更新文本Props (音量/亮度)
+  const textProps = useAnimatedProps(() => ({
+    text: `${Math.round(resolvedValue.value * 100)}%`,
+  } as any));
+
+  // 动态更新进度文本Props (Seek)
+  const seekTextProps = useAnimatedProps(() => {
+    const delta = resolvedSeekDelta?.value || 0;
+    const sign = delta >= 0 ? '+' : '';
+    return {
+      text: `${sign}${Math.round(delta)}s`,
+    } as any;
+  });
+
+  // 动态更新图标 (Seek)
+  const seekIconProps = useAnimatedProps(() => ({
+    name: (resolvedSeekDelta?.value || 0) >= 0 ? 'play-forward' : 'play-back',
+  } as any));
+
   if (!type) return null;
 
-  const getIcon = (): keyof typeof Ionicons.glyphMap => {
-    if (type === 'volume') {
-      if (value <= 0) return 'volume-mute';
-      if (value < 0.5) return 'volume-low';
-      return 'volume-high';
-    }
-    if (type === 'brightness') {
-      return 'sunny';
-    }
-    if (type === 'seek') {
-      return seekDelta >= 0 ? 'play-forward' : 'play-back';
-    }
-    return 'help';
-  };
+  const renderSideIndicator = (isLeft: boolean, iconName: keyof typeof Ionicons.glyphMap) => (
+    <Animated.View style={[
+      styles.sideWrapper, 
+      isLeft ? styles.leftWrapper : styles.rightWrapper, 
+      animatedStyle
+    ]}>
+      <View style={styles.verticalTrack}>
+        <Animated.View style={[styles.verticalFill, fillStyle]} />
+      </View>
+      <View style={styles.iconBox}>
+        <Ionicons name={iconName} size={22} color={COLORS.TEXT_PRIMARY} />
+      </View>
+      <AnimatedTextInput
+        style={[styles.text, { fontSize: 12, marginTop: 4, width: 40, textAlign: 'center' }]}
+        animatedProps={textProps}
+        editable={false}
+        defaultValue=""
+      />
+    </Animated.View>
+  );
 
-  const getText = (): string => {
-    if (type === 'volume') {
-      return `音量 ${Math.round(value * 100)}%`;
-    }
-    if (type === 'brightness') {
-      return `亮度 ${Math.round(value * 100)}%`;
-    }
-    if (type === 'seek') {
-      const sign = seekDelta >= 0 ? '+' : '';
-      return `${sign}${Math.round(seekDelta)}s`;
-    }
-    return '';
-  };
+  const renderCenterSeek = () => (
+    <Animated.View style={[styles.centerSeekBox, animatedStyle]}>
+      <AnimatedIonicons 
+        name="play-forward"
+        size={24} 
+        color={COLORS.TEXT_PRIMARY} 
+        animatedProps={seekIconProps}
+      />
+      <AnimatedTextInput
+        style={styles.seekText}
+        animatedProps={seekTextProps}
+        editable={false}
+        defaultValue=""
+      />
+    </Animated.View>
+  );
 
   return (
-    <Animated.View style={[styles.container, animatedStyle]}>
-      <Ionicons name={getIcon()} size={28} color={COLORS.TEXT_PRIMARY} />
-      <Text style={styles.text}>{getText()}</Text>
-    </Animated.View>
+    <View style={styles.container} pointerEvents="none">
+      {type === 'brightness' && renderSideIndicator(true, 'sunny')}
+      {type === 'volume' && renderSideIndicator(false, 'volume-high')}
+      {type === 'seek' && renderCenterSeek()}
+    </View>
   );
 };

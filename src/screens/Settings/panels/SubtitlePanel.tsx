@@ -13,7 +13,7 @@ import Animated, {
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { ChevronDown } from 'lucide-react-native';
 import type { PanelProps } from '../types';
-import { SubtitleOverlay } from '../../VideoDetail/SubtitleOverlay';
+import { SubtitleOverlayView } from '../../../../modules/expo-compose-sandbox';
 
 // 背景预览图
 const PREVIEW_BG = require('../../../../assets/settings/image-quality-high.jpg');
@@ -247,20 +247,6 @@ export const SubtitlePanel: React.FC<SubtitlePanelProps> = ({ colors, settings, 
     return () => clearInterval(id);
   }, []);
 
-  const overlayProps = useMemo(
-    () => ({
-      visible: true,
-      subtitles: PREVIEW_SUBS,
-      currentTime: time,
-      userScale: settings.subtitleScale ?? 1,
-      position: (settings.subtitlePosition as SubtitlePosition) || 'bottom',
-      maxWidthPercent: settings.subtitleMaxWidth ?? 90,
-      fontWeight: settings.subtitleFontWeight ?? 500,
-      reduceMotion,
-    }),
-    [time, settings.subtitleScale, settings.subtitlePosition, settings.subtitleMaxWidth, settings.subtitleFontWeight, reduceMotion]
-  );
-
   // 字重标签映射
   const fontWeightLabel = (v: number) => {
     const labels: Record<number, string> = {
@@ -277,7 +263,16 @@ export const SubtitlePanel: React.FC<SubtitlePanelProps> = ({ colors, settings, 
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <View style={styles.playerSurface}>
         <Image source={PREVIEW_BG} style={styles.previewBg} resizeMode="cover" />
-        <SubtitleOverlay {...overlayProps} />
+        <SubtitleOverlayView
+          style={StyleSheet.absoluteFill}
+          showSubtitle={true}
+          subtitles={PREVIEW_SUBS}
+          currentTime={time}
+          scale={settings.subtitleScale ?? 1}
+          position={(settings.subtitlePosition as SubtitlePosition) || 'bottom'}
+          maxWidthPercent={settings.subtitleMaxWidth ?? 90}
+          fontWeight={settings.subtitleFontWeight ?? 500}
+        />
       </View>
 
       <View style={styles.sliderSection}>

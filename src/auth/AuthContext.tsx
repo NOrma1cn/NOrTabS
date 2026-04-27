@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { DeviceEventEmitter } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { checkLogin, clearCookieCache, clearAllCredentials } from '../api/bilibili';
+import { AppState, DeviceEventEmitter } from 'react-native';
+import { checkLogin, clearAllCredentials, performCookieRefresh } from '../api/bilibili';
 
 export interface AuthInfo {
   isLogin: boolean;
@@ -39,6 +38,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [initialized, setInitialized] = useState(false);
   const [offline, setOffline] = useState(false);
   const checkingRef = useRef(false);
+  const lastAutoRefreshAtRef = useRef(0);
 
   const refreshAuth = useCallback(async (): Promise<AuthInfo> => {
     // 离线模式下不检查
@@ -57,12 +57,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     try {
       const nav = await checkLogin();
+      console.log('[AuthContext] checkLogin result:', JSON.stringify(nav));
       const info: AuthInfo = {
         isLogin: !!nav.isLogin,
         uname: nav.uname,
         mid: nav.mid,
         face: nav.face,
       };
+      console.log('[AuthContext] Setting authInfo:', JSON.stringify(info));
       setAuthInfoState(info);
       return info;
     } catch (e) {
@@ -89,7 +91,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setAuthInfo = useCallback((info: AuthInfo) => {
-    setAuthInfoState(info);
+    setAuthInfoState((prev) => {
+      // 退出登录时清空其余字段，避免残留旧头像/昵称
+      if (!info.isLogin) return { isLogin: false };
+
+      // 登录信息缺少部分字段时，保留已有数据（如 face）并覆盖最新值
+      const merged = { ...(prev || {}), ...info, isLogin: true };
+      return merged;
+    });
+
     if (info.isLogin) {
       DeviceEventEmitter.emit('app/guestMode', { enabled: false });
     }
@@ -106,6 +116,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const markInitialized = useCallback(() => {
     setInitialized(true);
   }, []);
+
+  // 如果已登录但缺少头像信息，自动补拉一次 nav，避免 Sidebar 继续显示占位图
+  const faceFetchAttempted = useRef(false);
+  useEffect(() => {
+    if (!authInfo?.isLogin) {
+      faceFetchAttempted.current = false;
+      return;
+    }
+    if (offline || checking || authInfo.face || faceFetchAttempted.current) return;
+
+    faceFetchAttempted.current = true;
+    refreshAuth().catch((e) => {
+      console.warn('[AuthContext] face refresh failed:', e);
+    });
+  }, [authInfo?.isLogin, authInfo?.face, offline, checking, refreshAuth]);
 
   // 注意：不再在启动时自动检查登录状态
   // 初始化逻辑已移至 SplashScreen
@@ -143,6 +168,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       subOffline.remove();
     };
   }, [logout, refreshAuth, offline, setOfflineMode]);
+
+  // 自动保持登录态：在 App 回到前台时尝试刷新 Cookie（需要时才会真的刷新）
+  useEffect(() => {
+    if (!initialized) return;
+
+    const AUTO_REFRESH_MIN_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6h
+
+    const maybeAutoRefresh = async () => {
+      if (offline) return;
+
+      const now = Date.now();
+      if (now - lastAutoRefreshAtRef.current < AUTO_REFRESH_MIN_INTERVAL_MS) return;
+      lastAutoRefreshAtRef.current = now;
+
+      try {
+        const result = await performCookieRefresh();
+        if (result === 'network_error') return;
+        if (result === 'not_logged_in') {
+          setAuthInfoState({ isLogin: false });
+          return;
+        }
+        await refreshAuth();
+      } catch (e) {
+        // Keep existing authInfo; next resume will retry.
+        console.warn('[AuthContext] auto refresh failed:', e);
+      }
+    };
+
+    // Kick once after initialization as well (safe: guarded by interval + performCookieRefresh check).
+    maybeAutoRefresh();
+
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        maybeAutoRefresh();
+      }
+    });
+
+    return () => {
+      sub.remove();
+    };
+  }, [initialized, offline, refreshAuth]);
 
   return (
     <AuthContext.Provider

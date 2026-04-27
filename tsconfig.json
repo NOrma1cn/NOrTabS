@@ -7,5 +7,12 @@
       "@src/*": ["src/*"],
       "@components/*": ["src/components/*"]
     }
-  }
+  },
+  "exclude": [
+    "node_modules",
+    "dist",
+    "ui_drafts",
+    "**/*.old.tsx",
+    "**/*.backup.tsx"
+  ]
 }

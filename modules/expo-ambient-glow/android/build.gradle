@@ -64,6 +64,10 @@ repositories {
 dependencies {
   implementation project(':expo-modules-core')
   implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk7:${getKotlinVersion()}"
+  implementation "com.facebook.react:react-android"
+  
+  // Fresco dependencies for image loading and sampling
+  api 'com.facebook.fresco:fresco:3.1.3'
 }
 
 def getKotlinVersion() {

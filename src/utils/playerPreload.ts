@@ -3,7 +3,7 @@
  * 解决 CDN 加载延迟问题
  */
 
-import * as FileSystem from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const SCRIPT_VERSION = '1.0.0';
@@ -24,8 +24,8 @@ export async function preloadPlayerScripts(onProgress?: (progress: number) => vo
   console.log('[Preload] Starting script download...');
 
   try {
-    const cacheDir = FileSystem.documentDirectory + 'player_scripts/';
-    await FileSystem.makeDirectoryAsync(cacheDir, { intermediates: true });
+    const cacheDir = new Directory(Paths.document, 'player_scripts');
+    cacheDir.create({ intermediates: true, idempotent: true });
 
     const scriptNames = Object.keys(SCRIPTS) as Array<keyof typeof SCRIPTS>;
     const total = scriptNames.length;
@@ -33,15 +33,11 @@ export async function preloadPlayerScripts(onProgress?: (progress: number) => vo
 
     for (const name of scriptNames) {
       const url = SCRIPTS[name];
-      const path = `${cacheDir}${name}.js`;
+      const file = new File(cacheDir, `${name}.js`);
 
       console.log(`[Preload] Downloading ${name}...`);
 
-      const result = await FileSystem.downloadAsync(url, path);
-
-      if (result.status !== 200) {
-        throw new Error(`Failed to download ${name}`);
-      }
+      await File.downloadFileAsync(url, file, { idempotent: true });
 
       completed++;
       onProgress?.(completed / total);
@@ -59,12 +55,11 @@ export async function preloadPlayerScripts(onProgress?: (progress: number) => vo
 }
 
 export async function getScriptUrl(name: keyof typeof SCRIPTS): Promise<string | null> {
-  const path = FileSystem.documentDirectory + `player_scripts/${name}.js`;
+  const file = new File(Paths.document, 'player_scripts', `${name}.js`);
 
   try {
-    const info = await FileSystem.getInfoAsync(path);
-    if (info.exists && info.uri) {
-      return info.uri;
+    if (file.exists) {
+      return file.uri;
     }
   } catch (error) {
     console.error('[Preload] Script not found:', name, error);
@@ -76,10 +71,10 @@ export async function getScriptUrl(name: keyof typeof SCRIPTS): Promise<string |
 }
 
 export async function clearScriptCache() {
-  const cacheDir = FileSystem.documentDirectory + 'player_scripts/';
+  const cacheDir = new Directory(Paths.document, 'player_scripts');
 
   try {
-    await FileSystem.deleteAsync(cacheDir, { idempotent: true });
+    if (cacheDir.exists) cacheDir.delete();
     await AsyncStorage.removeItem(CACHE_KEY);
     console.log('[Preload] Cache cleared');
   } catch (error) {

@@ -1,5 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View, Linking } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { colors } from '../../../theme/colors';
 
 interface BgmMusicInfoCardProps {
   tagName: string;
@@ -8,24 +10,38 @@ interface BgmMusicInfoCardProps {
 }
 
 export const BgmMusicInfoCard: React.FC<BgmMusicInfoCardProps> = ({ tagName, musicId, jumpUrl }) => {
+  if (!tagName) return null;
+
   return (
     <Pressable
-      style={styles.card}
+      style={({ pressed }) => [
+        styles.card,
+        pressed && styles.cardPressed
+      ]}
       onPress={() => {
         if (jumpUrl) {
           Linking.openURL(jumpUrl).catch(() => {});
         }
       }}
-      android_ripple={{ color: 'rgba(255,255,255,0.06)' }}
+      android_ripple={{ color: 'rgba(78, 156, 255, 0.1)' }}
     >
-      <View style={styles.metaLine}>
-        <View style={styles.typeDot} />
-        <Text style={styles.metaText}>听歌识曲</Text>
-        {!!musicId && <Text style={styles.metaTextSub} numberOfLines={1}>{`· ${musicId}`}</Text>}
+      <View style={styles.iconContainer}>
+        <View style={styles.iconCircle}>
+          <MaterialCommunityIcons name="music-note" size={24} color="#4e9cff" />
+        </View>
       </View>
-      <Text style={styles.mainLine} numberOfLines={1}>
-        {tagName || '未识别到背景音乐'}
-      </Text>
+      
+      <View style={styles.content}>
+        <View style={styles.header}>
+          <Text style={styles.typeLabel}>听歌识曲</Text>
+          {!!musicId && <Text style={styles.idText}>ID: {musicId}</Text>}
+        </View>
+        <Text style={styles.title} numberOfLines={1}>
+          {tagName}
+        </Text>
+      </View>
+
+      <MaterialCommunityIcons name="chevron-right" size={20} color="rgba(255,255,255,0.3)" />
     </Pressable>
   );
 };
@@ -33,42 +49,58 @@ export const BgmMusicInfoCard: React.FC<BgmMusicInfoCardProps> = ({ tagName, mus
 const styles = StyleSheet.create({
   card: {
     width: '100%',
-    height: 54,
-    backgroundColor: '#0a0a0a',
-    borderRadius: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(255,255,255,0.08)',
-    borderBottomColor: 'rgba(255,255,255,0.08)',
-    overflow: 'hidden',
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-  },
-  metaLine: {
+    height: 72,
+    backgroundColor: 'rgba(78, 156, 255, 0.05)',
+    borderRadius: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginBottom: 2,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(78, 156, 255, 0.1)',
+    marginBottom: 10,
   },
-  typeDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#4e9cff',
+  cardPressed: {
+    backgroundColor: 'rgba(78, 156, 255, 0.08)',
+    transform: [{ scale: 0.99 }],
   },
-  metaText: {
-    fontSize: 10,
-    color: '#555',
+  iconContainer: {
+    marginRight: 16,
   },
-  metaTextSub: {
+  iconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(78, 156, 255, 0.12)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  content: {
     flex: 1,
-    fontSize: 10,
-    color: '#555',
-    opacity: 0.5,
+    justifyContent: 'center',
   },
-  mainLine: {
-    fontSize: 13,
-    color: '#d0d0d0',
-    lineHeight: 18,
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 4,
+    gap: 8,
+  },
+  typeLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#4e9cff',
+    backgroundColor: 'rgba(78, 156, 255, 0.15)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  idText: {
+    fontSize: 10,
+    color: colors.textSecondary,
+    opacity: 0.6,
+  },
+  title: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.textPrimary,
   },
 });

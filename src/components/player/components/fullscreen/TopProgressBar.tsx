@@ -32,7 +32,9 @@ export const TopProgressBar: React.FC<TopProgressBarProps> = memo(({
   onSeekStart,
   onSeekEnd,
 }) => {
-  const progress = useSharedValue(0);
+  // Avoid a visible 0% -> X% jump on first paint when the fullscreen UI mounts.
+  const initialProgress = duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
+  const progress = useSharedValue(initialProgress);
   const isSeeking = useSharedValue(false);
   const trackWidth = useSharedValue(containerWidth > 0 ? containerWidth : 300);
   const durationSV = useSharedValue(duration);

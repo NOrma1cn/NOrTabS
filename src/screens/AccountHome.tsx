@@ -1,11 +1,12 @@
 import React, { useCallback, useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, DeviceEventEmitter } from 'react-native';
-import { getString, remove, Keys } from '../config/storage';
+import { getString, Keys } from '../config/storage';
 import { WebView } from 'react-native-webview';
 import { colors } from '../theme/colors';
 import { fetchUserNav, clearCookieCache, type NavData } from '../api/bilibili';
 import SmartImage from '@components/SmartImage';
 import { isGuestMode } from '../auth/session';
+import { useAuth } from '../auth/AuthContext';
 
 type LoadingState = 'idle' | 'loading' | 'error';
 
@@ -32,6 +33,7 @@ interface WbiInfo {
 let cachedNav: NavData | null = null;
 
 export default function AccountHome() {
+  const { logout, authInfo } = useAuth();
   const [nav, setNav] = useState<NavData | null>(cachedNav);
   const [loadState, setLoadState] = useState<LoadingState>('idle');
   const [logoutDone, setLogoutDone] = useState<string | null>(null);
@@ -98,20 +100,24 @@ export default function AccountHome() {
     }
   }, []);
 
-  const serverLogout = useCallback(async (_csrf?: string) => {
-    // 不再调用服务器退出接口，只清除本地 Cookie 即可
-    return true;
-  }, []);
-
   const doLogout = useCallback(async () => {
     setLoggingOut(true);
     setLogoutDone(null);
     try {
-      // 1. 清除本地存储的 Cookie
-      remove(Keys.cookies);
-      clearCookieCache(); // 同步清空内存缓存，避免继续携带旧 Cookie
+      // 1) 统一走全局 AuthContext.logout，确保 cookies + refresh_token 等凭证都被清理
+      await logout();
 
-      // 2. 使用 WebView 清除原生 Cookie（访问真实域名）
+      // 2) 清空本页的本地缓存，避免 UI 残留旧头像/昵称
+      setCookieInfo({});
+      setCookieDetails({});
+      setWbiInfo({});
+      cachedNav = null;
+      setNav(null);
+
+      // 3) 清空 API 层 Cookie 内存缓存（双保险）
+      clearCookieCache();
+
+      // 4) 使用 WebView 清除原生 Cookie（如 WebView 内曾登陆过）
       setClearingCookies(true);
 
     } catch (e: any) {
@@ -132,10 +138,10 @@ export default function AccountHome() {
         cachedNav = null;
         setNav(null);
         clearCookieCache();
-        clearCookieCache();
 
         // 通知应用进入访客模式
         DeviceEventEmitter.emit('app/guestMode', { enabled: true });
+        DeviceEventEmitter.emit('app/forceLoginState', { isLogin: false });
 
         setLogoutDone('已退出登录，所有 Cookie 已清除');
         setLoggingOut(false);
@@ -163,6 +169,7 @@ export default function AccountHome() {
 
         // 通知应用进入访客模式
         DeviceEventEmitter.emit('app/guestMode', { enabled: true });
+        DeviceEventEmitter.emit('app/forceLoginState', { isLogin: false });
 
         setLogoutDone('已退出登录（超时完成）');
         setLoggingOut(false);
@@ -176,6 +183,16 @@ export default function AccountHome() {
   useEffect(() => {
     loadNav(false);
   }, [loadNav]);
+
+  // 如果在别处触发了退出登录，确保本页面不会残留旧昵称/头像
+  useEffect(() => {
+    if (authInfo?.isLogin) return;
+    cachedNav = null;
+    setNav(null);
+    setCookieInfo({});
+    setCookieDetails({});
+    setWbiInfo({});
+  }, [authInfo?.isLogin]);
 
   const isLogin = !!nav?.isLogin;
   const level = nav?.level_info?.current_level ?? 0;

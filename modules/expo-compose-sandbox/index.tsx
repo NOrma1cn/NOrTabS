@@ -14,4 +14,22 @@ export function ComposeSandboxView(props: ComposeSandboxProps) {
   return <NativeView {...props} />;
 }
 
+export interface SubtitleOverlayProps {
+  subtitles: { from: number; to: number; content: string }[];
+  currentTime: number;
+  showSubtitle?: boolean;
+  scale?: number;
+  maxWidthPercent?: number;
+  position?: 'bottom' | 'top' | 'bottom-left' | 'top-left';
+  fontWeight?: number;
+  isAnimating?: boolean;
+  style?: StyleProp<ViewStyle>;
+}
+
+const NativeSubtitleOverlay = requireNativeViewManager('ExpoSubtitleOverlay');
+
+export function SubtitleOverlayView(props: SubtitleOverlayProps) {
+  return <NativeSubtitleOverlay {...props} />;
+}
+
 export default ComposeSandboxView;

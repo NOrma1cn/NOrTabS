@@ -1,58 +1,56 @@
-import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   View,
   StyleSheet,
   useWindowDimensions,
-  ScrollView,
   Text,
   Pressable,
-  RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
+import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
 import Animated, {
-  useSharedValue,
+  Easing,
+  interpolate,
   useAnimatedStyle,
+  useSharedValue,
+  withDelay,
   withTiming,
   runOnJS,
 } from 'react-native-reanimated';
-import * as ScreenOrientation from 'expo-screen-orientation';
-import { useNavigation } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import type { RootStackParamList } from '../navigation/RootNavigator';
-import { fetchPopularVideos } from '../api/bilibili';
-import { useAuth } from '../auth/AuthContext';
-import { VideoCard as VideoCardType } from '../types/video';
 import { colors } from '../theme/colors';
 import { FloatingSidebar, type FloatingTarget } from '../components/FloatingSidebar';
+import { useAuth } from '../auth/AuthContext';
+import { useNavigation } from '@react-navigation/native';
+import { fetchPopularVideos } from '../api/bilibili';
+import { VideoCard as VideoCardType } from '../types/video';
+import SmartImage from '@components/SmartImage';
+import { useGlobalPlayerActions } from '../context/GlobalPlayerContext';
+import { usePreloadCache } from '../context/PreloadCacheContext';
+
+// 导入其他页面组件
 import SearchScreen from './SearchScreen';
-import LoginScreen from './LoginScreen';
+import LoginScreen from './LoginScreenV2';
 import FeedScreen from './user/FeedScreen';
 import FavoritesScreen from './FavoritesScreen';
 import HistoryScreen from './HistoryScreen';
 import SettingsScreen from './Settings';
-import DaVinciWheel from '../../TestPad';
-import SmartImage from '@components/SmartImage';
 import DownloadScreen from './DownloadScreen';
-import { usePreloadCache } from '../context/PreloadCacheContext';
 
-type Navigation = NativeStackNavigationProp<RootStackParamList>;
+// ----------------------------------------------------------------------
+// 首页内容 - 极简圆角视频网格 (Minimalist Home Content)
+// ----------------------------------------------------------------------
 
-const TAGS = ['全部', '动画', '科技', '游戏', '影视', '生活', 'Vlog', '鬼畜'];
-
-// 首页内容组件
-function HomeContent({ offline = false }: { offline?: boolean }) {
-  const navigation = useNavigation<Navigation>();
-  const { cache, getCachedHomeVideos } = usePreloadCache();
+function HomeContent() {
+  const { openVideo } = useGlobalPlayerActions();
+  const { getCachedHomeVideos } = usePreloadCache();
   const cachedVideos = getCachedHomeVideos();
   const [videos, setVideos] = useState<VideoCardType[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeTag, setActiveTag] = useState<string>('全部');
-  const cardRefs = useRef<Record<string, View | null>>({});
-  const hasTriedLoad = useRef(false);
+  const { width: windowWidth } = useWindowDimensions();
+  const [containerWidth, setContainerWidth] = useState(0);
 
   const load = useCallback(async () => {
-    if (hasTriedLoad.current) return;
-    hasTriedLoad.current = true;
     setLoading(true);
     try {
       const list = await fetchPopularVideos();
@@ -65,124 +63,161 @@ function HomeContent({ offline = false }: { offline?: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (cachedVideos && cachedVideos.length > 0) {
-      setVideos(cachedVideos);
+    if ((cachedVideos?.length ?? 0) > 0) {
+      setVideos(cachedVideos ?? []);
       setLoading(false);
-    } else if (!hasTriedLoad.current) {
+    } else {
       load();
     }
   }, [cachedVideos, load]);
 
-  useEffect(() => {
-    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
-  }, []);
-
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    try {
-      await load();
-    } finally {
-      setRefreshing(false);
-    }
+    await load();
+    setRefreshing(false);
   }, [load]);
 
-  const handlePressVideo = useCallback((video: VideoCardType) => {
-    const ref = cardRefs.current[video.bvid];
-    if (ref) {
-      ref.measureInWindow((x, y, width, height) => {
-        navigation.navigate('VideoDetail', {
-          video,
-          sourceLayout: { x, y, width, height }
-        });
-      });
-    } else {
-      navigation.navigate('VideoDetail', { video });
-    }
-  }, [navigation]);
+  // 响应式列数计算
+  const effectiveWidth = containerWidth > 0 ? containerWidth : windowWidth;
+  const numColumns = effectiveWidth > 1200 ? 4 : effectiveWidth > 900 ? 3 : 2;
 
-  const filteredVideos = useMemo(() => {
-    if (activeTag === '全部') return videos;
-    return videos.filter((v) => v.tag === activeTag);
-  }, [activeTag, videos]);
+  const openVideoRef = React.useRef(openVideo);
+  openVideoRef.current = openVideo;
+  const handlePressVideo = useCallback((video: VideoCardType) => {
+    openVideoRef.current(video);
+  }, []);
+
+  const LIST_PADDING_H = 40;
+  const LIST_PADDING_V = 32;
+  const COLUMN_GAP = 24;
+  const ROW_GAP = 32;
+
+  const itemWidth = useMemo(() => {
+    const inner = Math.max(0, effectiveWidth - LIST_PADDING_H * 2 - COLUMN_GAP * (numColumns - 1));
+    return Math.max(1, Math.floor(inner / numColumns));
+  }, [effectiveWidth, numColumns]);
+
+  const ENTER_ANIM_LIMIT = 16;
+
+  const renderItem = useCallback(({ item, index }: ListRenderItemInfo<VideoCardType>) => {
+    const isLastCol = index % numColumns === numColumns - 1;
+    const delay = index < ENTER_ANIM_LIMIT ? (index % numColumns) * 50 : 0;
+    return (
+      <View style={{ width: itemWidth, marginRight: isLastCol ? 0 : COLUMN_GAP, marginBottom: ROW_GAP }}>
+        {index < ENTER_ANIM_LIMIT ? (
+          <VideoCardItemAnimated item={item} delay={delay} onPressVideo={handlePressVideo} />
+        ) : (
+          <VideoCardItemStatic item={item} onPressVideo={handlePressVideo} />
+        )}
+      </View>
+    );
+  }, [itemWidth, numColumns, handlePressVideo, ENTER_ANIM_LIMIT]);
 
   return (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={styles.scrollContent}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing || loading}
-          onRefresh={onRefresh}
-          tintColor={colors.accent}
-          colors={[colors.accent]}
-        />
-      }
+    <View
+      style={styles.homeRoot}
+      onLayout={(e) => {
+        const w = e?.nativeEvent?.layout?.width;
+        if (typeof w === 'number' && Number.isFinite(w) && w > 0) setContainerWidth(w);
+      }}
     >
-      <View style={styles.contentColumn}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.tagsRow}
-          contentContainerStyle={styles.tagsContent}
-        >
-          {TAGS.map((tag) => (
-            <Pressable
-              key={tag}
-              style={[styles.tag, activeTag === tag && styles.tagActive]}
-              onPress={() => setActiveTag(tag)}
-            >
-              <Text style={[styles.tagText, activeTag === tag && styles.tagTextActive]}>{tag}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-        <View style={styles.videoGrid}>
-          {filteredVideos.map((item) => (
-            <Pressable
-              key={item.bvid}
-              style={styles.card}
-              onPress={() => handlePressVideo(item)}
-            >
-              <View
-                style={styles.thumbnailBox}
-                ref={(ref) => { cardRefs.current[item.bvid] = ref; }}
-              >
-                <SmartImage uri={item.cover} variant="cover" style={styles.thumbnailImg} />
-                <View style={styles.durationPill}>
-                  <Text style={styles.durationText}>{formatDuration(item.duration)}</Text>
-                </View>
-              </View>
-              <View style={styles.cardInfo}>
-                <View style={styles.avatar} />
-                <View style={styles.details}>
-                  <Text style={styles.title} numberOfLines={2}>{item.title}</Text>
-                  <View style={styles.metaRow}>
-                    <Text style={styles.metaText} numberOfLines={1}>{item.upName}</Text>
-                    <View style={styles.metaDot} />
-                    <Text style={styles.metaText}>{formatCount(item.play)}播放</Text>
-                  </View>
-                </View>
-              </View>
-            </Pressable>
-          ))}
-        </View>
-      </View>
-    </ScrollView>
+      <FlashList
+        data={videos}
+        keyExtractor={(item) => item.bvid}
+        renderItem={renderItem}
+        numColumns={numColumns}
+        contentContainerStyle={{ paddingHorizontal: LIST_PADDING_H, paddingVertical: LIST_PADDING_V }}
+        showsVerticalScrollIndicator={false}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+        ListEmptyComponent={
+          loading ? (
+            <View style={{ paddingTop: 40 }}>
+              <ActivityIndicator color={colors.accent} />
+            </View>
+          ) : null
+        }
+      />
+    </View>
   );
 }
 
-// 需要登录的页面包装组件
+const VideoCardBody = React.memo(function VideoCardBody({
+  item,
+  onPressVideo,
+}: {
+  item: VideoCardType;
+  onPressVideo: (video: VideoCardType) => void;
+}) {
+  const onPress = useCallback(() => {
+    onPressVideo(item);
+  }, [onPressVideo, item]);
+
+  return (
+    <Pressable onPress={onPress}>
+      <View style={styles.coverBox}>
+        <SmartImage uri={item.cover} variant="cover" style={styles.coverImage} />
+        <View style={styles.durationTag}>
+          <Text style={styles.durationText}>{formatDuration(item.duration)}</Text>
+        </View>
+      </View>
+      <View style={styles.infoBox}>
+        <Text style={styles.videoTitle} numberOfLines={2}>{item.title}</Text>
+        <Text style={styles.videoMeta} numberOfLines={1}>{item.upName} · {formatCount(item.play)} 播放</Text>
+      </View>
+    </Pressable>
+  );
+});
+
+const VideoCardItemAnimated = React.memo(function VideoCardItemAnimated({
+  item,
+  delay,
+  onPressVideo,
+}: {
+  item: VideoCardType;
+  delay: number;
+  onPressVideo: (video: VideoCardType) => void;
+}) {
+  const progress = useSharedValue(0);
+
+  useEffect(() => {
+    progress.value = withDelay(delay, withTiming(1, { duration: 600, easing: Easing.out(Easing.quad) }));
+  }, [delay, progress]);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: progress.value,
+    transform: [{ translateY: interpolate(progress.value, [0, 1], [20, 0]) }],
+  }));
+
+  return (
+    <Animated.View style={[styles.cardBase, animatedStyle]}>
+      <VideoCardBody item={item} onPressVideo={onPressVideo} />
+    </Animated.View>
+  );
+});
+
+const VideoCardItemStatic = React.memo(function VideoCardItemStatic({
+  item,
+  onPressVideo,
+}: {
+  item: VideoCardType;
+  onPressVideo: (video: VideoCardType) => void;
+}) {
+  return (
+    <View style={styles.cardBase}>
+      <VideoCardBody item={item} onPressVideo={onPressVideo} />
+    </View>
+  );
+});
+
+// ----------------------------------------------------------------------
+// 主框架逻辑 (保持导航逻辑不动)
+// ----------------------------------------------------------------------
+
 function AuthRequiredScreen({ screen }: { screen: 'feed' | 'favorites' | 'history' }) {
   const { authInfo, initialized } = useAuth();
-  console.log('[AuthRequiredScreen]', screen, { initialized, isLogin: authInfo?.isLogin, hasUname: !!authInfo?.uname });
-
-  if (!initialized) {
-    return null;
-  }
-
-  if (!authInfo?.isLogin) {
-    return <LoginScreen />;
-  }
-
+  if (!initialized) return null;
+  if (!authInfo?.isLogin) return <LoginScreen />;
   switch (screen) {
     case 'feed': return <FeedScreen />;
     case 'favorites': return <FavoritesScreen />;
@@ -190,11 +225,19 @@ function AuthRequiredScreen({ screen }: { screen: 'feed' | 'favorites' | 'histor
   }
 }
 
-// pane 到组件的映射 (使用 useMemo 避免每次渲染创建新函数)
-const PANE_COMPONENTS: Record<FloatingTarget, React.FC<{ offline?: boolean }>> = {
+function MusicPlaceholder() {
+  return (
+    <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+      <Text style={{ color: '#fff', fontSize: 24 }}>音乐模块 (占位)</Text>
+    </View>
+  );
+}
+
+const PANE_COMPONENTS: Record<FloatingTarget, React.FC> = {
   home: HomeContent,
   search: SearchScreen,
-  dev: DaVinciWheel,
+  music: MusicPlaceholder,
+  dev: () => null,
   download: DownloadScreen,
   dynamic: () => <AuthRequiredScreen screen="feed" />,
   favorites: () => <AuthRequiredScreen screen="favorites" />,
@@ -203,223 +246,68 @@ const PANE_COMPONENTS: Record<FloatingTarget, React.FC<{ offline?: boolean }>> =
 };
 
 export default function MainScreen() {
-  const { authInfo, initialized } = useAuth();
+  const { authInfo } = useAuth();
+  const loggedIn = authInfo?.isLogin ?? false;
+  const navigation = useNavigation<any>();
   const [pane, setPane] = useState<FloatingTarget>('home');
   const [displayPane, setDisplayPane] = useState<FloatingTarget>('home');
-  const [isMounted, setIsMounted] = useState(false);
-  const [offline, setOffline] = useState(false);
-  const slideAnim = useSharedValue(0);
-  const { width } = useWindowDimensions();
-  const isNarrow = width < 900;
+  const slideAnim = useSharedValue(1);
 
-  const loggedIn = authInfo?.isLogin ?? false;
-
-  console.log('[MainScreen]', { initialized, isLogin: loggedIn, pane, displayPane, offline });
-
-  // 处理导航
   const handleNavigate = useCallback((target: FloatingTarget) => {
-    console.log('[MainScreen] navigate to:', target);
-    setPane(target);
-  }, []);
-
-  // 标记挂载完成
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
-
-  // 检测网络状态
-  useEffect(() => {
-    const checkNetwork = async () => {
-      try {
-        await fetchPopularVideos();
-        setOffline(false);
-      } catch {
-        setOffline(true);
-      }
-    };
-    checkNetwork();
-  }, []);
-
-  // 初始化动画 - 只在挂载时执行
-  useEffect(() => {
-    if (isMounted && displayPane) {
-      slideAnim.value = withTiming(1, { duration: 250 });
+    if (target === 'dev') {
+      navigation.navigate('TestPad');
+      return;
     }
-  }, [isMounted]);  // 只依赖 isMounted
+    setPane(target);
+  }, [navigation]);
 
-  // 面板切换动画
   useEffect(() => {
     if (pane === displayPane) return;
-
-    // 切换面板：先淡出再淡入
     slideAnim.value = withTiming(0, { duration: 150 }, () => {
       runOnJS(setDisplayPane)(pane);
       slideAnim.value = withTiming(1, { duration: 200 });
     });
-  }, [pane]);
+  }, [pane, displayPane]);
 
-  const animatedStyle = useAnimatedStyle(() => ({
-    opacity: slideAnim.value,
-  }));
-
-  // 获取当前显示的面板组件
-  const PaneComponent = PANE_COMPONENTS[displayPane];
+  const CurrentPaneComp = PANE_COMPONENTS[displayPane];
 
   return (
-    <View style={[styles.container, isNarrow && styles.containerNarrow]}>
-      <FloatingSidebar
-        activeTarget={pane}
-        onNavigate={handleNavigate}
-        theme="dark"
-        loggedIn={loggedIn}
-        offline={offline}
+    <View style={styles.root}>
+      <FloatingSidebar 
+        activeTarget={pane} 
+        onNavigate={handleNavigate} 
+        loggedIn={loggedIn} 
+        userFace={authInfo?.face}
       />
-      <Animated.View style={[styles.mainContainer, animatedStyle]}>
-        <PaneComponent />
+      <Animated.View style={[styles.mainContainer, { opacity: slideAnim }]}>
+        <CurrentPaneComp />
       </Animated.View>
     </View>
   );
 }
 
-function formatDuration(totalSeconds: number): string {
-  if (!totalSeconds || totalSeconds <= 0) return '00:00';
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  const mm = String(minutes).padStart(2, '0');
-  const ss = String(seconds).padStart(2, '0');
-  if (hours > 0) {
-    const hh = String(hours).padStart(2, '0');
-    return `${hh}:${mm}:${ss}`;
-  }
-  return `${mm}:${ss}`;
+function formatDuration(s: number): string {
+  const m = Math.floor(s / 60);
+  const rs = s % 60;
+  return `${m}:${rs.toString().padStart(2, '0')}`;
 }
 
-function formatCount(value: number): string {
-  if (value >= 100000000) return (value / 100000000).toFixed(1).replace(/\.0$/, '') + '亿';
-  if (value >= 10000) return (value / 10000).toFixed(1).replace(/\.0$/, '') + '万';
-  return String(value ?? 0);
+function formatCount(v: number): string {
+  if (v >= 100000000) return (v / 100000000).toFixed(1) + '亿';
+  if (v >= 10000) return (v / 10000).toFixed(1) + '万';
+  return String(v ?? 0);
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    flexDirection: 'row',
-    backgroundColor: colors.background,
-  },
-  containerNarrow: {
-    flexDirection: 'column',
-  },
-  mainContainer: {
-    flex: 1,
-    paddingVertical: 0,
-  },
-  scroll: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingBottom: 24,
-  },
-  contentColumn: {
-    alignSelf: 'flex-end',
-    width: '96%',
-  },
-  tagsRow: {
-    marginBottom: 20,
-  },
-  tagsContent: {
-    paddingRight: 24,
-  },
-  tag: {
-    paddingHorizontal: 20,
-    paddingVertical: 8,
-    borderRadius: 12,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderSoft,
-    marginRight: 12,
-  },
-  tagActive: {
-    backgroundColor: colors.textPrimary,
-  },
-  tagText: {
-    fontSize: 14,
-    color: colors.textSecondary,
-  },
-  tagTextActive: {
-    color: colors.background,
-    fontWeight: '600',
-  },
-  videoGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'flex-start',
-    rowGap: 24,
-    columnGap: 18,
-  },
-  card: {
-    width: '31%',
-  },
-  thumbnailBox: {
-    width: '100%',
-    aspectRatio: 16 / 9,
-    borderRadius: 16,
-    backgroundColor: '#333',
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: colors.borderSoft,
-  },
-  thumbnailImg: {
-    width: '100%',
-    height: '100%',
-  },
-  durationPill: {
-    position: 'absolute',
-    right: 8,
-    bottom: 8,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-  },
-  durationText: {
-    fontSize: 11,
-    color: '#fff',
-  },
-  cardInfo: {
-    flexDirection: 'row',
-    marginTop: 10,
-    columnGap: 12,
-  },
-  avatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: colors.surfaceMuted,
-  },
-  details: {
-    flex: 1,
-  },
-  title: {
-    fontSize: 15,
-    lineHeight: 18,
-    fontWeight: '500',
-    color: colors.textPrimary,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  metaText: {
-    fontSize: 12,
-    color: colors.textSecondary,
-  },
-  metaDot: {
-    width: 3,
-    height: 3,
-    borderRadius: 1.5,
-    backgroundColor: '#555',
-    marginHorizontal: 6,
-  },
+  root: { flex: 1, flexDirection: 'row', backgroundColor: '#050608' },
+  mainContainer: { flex: 1 },
+  homeRoot: { flex: 1 },
+  cardBase: { },
+  coverBox: { width: '100%', aspectRatio: 16 / 9, borderRadius: 24, overflow: 'hidden', backgroundColor: '#111' },
+  coverImage: { width: '100%', height: '100%' },
+  durationTag: { position: 'absolute', bottom: 12, right: 12, paddingHorizontal: 6, paddingVertical: 2, backgroundColor: 'rgba(0,0,0,0.8)', borderRadius: 6 },
+  durationText: { fontSize: 10, color: '#fff', fontWeight: 'bold' },
+  infoBox: { marginTop: 14, paddingHorizontal: 4 },
+  videoTitle: { fontSize: 15, fontWeight: '600', color: colors.textPrimary, lineHeight: 22 },
+  videoMeta: { fontSize: 12, color: colors.textSecondary, marginTop: 6 },
 });

@@ -56,17 +56,10 @@ export const progressStyles = StyleSheet.create({
     top: '50%',
     marginTop: -7,
     marginLeft: -7,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    elevation: 3,
   },
 
   thumbActive: {
     transform: [{ scale: 1.4 }],
-    shadowOpacity: 0.4,
-    shadowRadius: 6,
   },
 
   // 取消状态样式（上划取消）

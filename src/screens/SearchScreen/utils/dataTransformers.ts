@@ -69,7 +69,7 @@ export function transformArticleCards(articleResults: any[]): ArticleCard[] {
     );
 
     return {
-      id: String(cvId || idx),
+      id: `shelf_article_${cvId || idx}_${idx}`,
       title,
       tag: category,
       meta: meta || '专栏',

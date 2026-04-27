@@ -16,7 +16,7 @@ import Animated, {
   useFrameCallback,
   SharedValue,
 } from "react-native-reanimated"
-import { Audio } from "expo-av"
+import { useAudioPlayer } from "expo-audio"
 import { OptionCard } from "../components"
 import type { PanelProps } from "../types"
 import { useSettingsPanel } from "../context"
@@ -56,7 +56,7 @@ interface Props extends PanelProps {
 const { width: screenWidth } = Dimensions.get("window")
 const HELIX_POINT_COUNT = 36
 
-// 单个螺旋柱组件 - 把 hooks 放在组件顶层
+// 单个螺旋柱组件
 const HelixColumn = React.memo(function HelixColumn({
   index,
   spacing,
@@ -82,7 +82,6 @@ const HelixColumn = React.memo(function HelixColumn({
   const centerX = index * spacing + spacing / 2
   const offset = (index / pointCount) * Math.PI * 2 * cycles
 
-  // Top dot
   const topY = useDerivedValue(() => {
     const theta = progress.value + offset
     return centerY + Math.sin(theta) * amplitude.value
@@ -98,7 +97,6 @@ const HelixColumn = React.memo(function HelixColumn({
     return 0.15 + (depth + 1) * 0.425
   })
 
-  // Bottom dot
   const bottomY = useDerivedValue(() => {
     const theta = progress.value + offset + Math.PI
     return centerY + Math.sin(theta) * amplitude.value
@@ -114,7 +112,6 @@ const HelixColumn = React.memo(function HelixColumn({
     return 0.15 + (depth + 1) * 0.425
   })
 
-  // Line
   const lineOpacity = useDerivedValue(() => {
     const theta = progress.value + offset
     const depth = Math.cos(theta)
@@ -135,7 +132,7 @@ const HelixColumn = React.memo(function HelixColumn({
   )
 })
 
-// Skia DNA Helix - 使用子组件避免 hooks 规则问题
+// Skia DNA Helix
 const SkiaDNAHelix = React.memo(function SkiaDNAHelix({
   width,
   height,
@@ -161,11 +158,9 @@ const SkiaDNAHelix = React.memo(function SkiaDNAHelix({
 
   const indices = useMemo(() => Array.from({ length: pointCount }, (_, i) => i), [pointCount])
 
-  // 监听首帧渲染完成
   const readyFired = useRef(false)
   useEffect(() => {
     if (!readyFired.current && onReady) {
-      // 使用 requestAnimationFrame 确保在下一帧（Canvas 已渲染）后触发
       const frame = requestAnimationFrame(() => {
         readyFired.current = true
         onReady()
@@ -216,23 +211,17 @@ const DNAVisualizerCard = React.memo(function DNAVisualizerCard({
   const amplitude = useSharedValue(12)
   const playing = useSharedValue(isPlaying ? 1 : 0)
   const intro = useSharedValue(0)
-  const soundRef = useRef<Audio.Sound | null>(null)
-  const currentSourceRef = useRef<number | null>(null)
-  const fadeToken = useRef(0)
-  const transitionRef = useRef<Promise<void> | null>(null)
-  const transitionState = useRef<'idle' | 'starting' | 'stopping'>('idle')
 
   const TWO_PI = Math.PI * 2
-
   const visualizerWidth = Math.min(screenWidth * 0.9, 520)
   const visualizerHeight = 126
 
   const sourcePool = QUALITY_SOURCES[audioQuality] ?? BASE_SOURCES
   const selectedSource = sourcePool[baseTrackIndexRef.current % sourcePool.length]
+  
+  // 使用 expo-audio 的 useAudioPlayer hook
+  const player = useAudioPlayer(selectedSource)
 
-  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-  // 首次进入做渐显，等待 Skia Canvas 加载完成后触发
   const handleDNAReady = useCallback(() => {
     if (reduceMotion) {
       intro.value = 1
@@ -245,30 +234,13 @@ const DNAVisualizerCard = React.memo(function DNAVisualizerCard({
     intro.value = 0
   }, [])
 
-  const fadeVolume = async (sound: Audio.Sound, target: number, duration = 320) => {
-    const currentToken = ++fadeToken.current
-    const status = await sound.getStatusAsync()
-    if (!status.isLoaded) return
-    const start = status.volume ?? 1
-    const steps = 8
-    const stepDuration = duration / steps
-    for (let i = 1; i <= steps; i += 1) {
-      if (fadeToken.current !== currentToken) return
-      const vol = start + ((target - start) * i) / steps
-      await sound.setVolumeAsync(Math.min(Math.max(vol, 0), 1)).catch(() => {})
-      await sleep(stepDuration)
-    }
-  }
-
-  // 使用 useFrameCallback 手动驱动动画，避免长时间 withTiming
   useEffect(() => {
     playing.value = isPlaying ? 1 : 0
   }, [isPlaying, playing])
 
   useFrameCallback(() => {
     if (reduceMotion) return
-
-    const speed = playing.value ? 0.02 : 0.006 // 降速：播放/空闲
+    const speed = playing.value ? 0.02 : 0.006
     progress.value = (progress.value + speed) % TWO_PI
   }, true)
 
@@ -296,79 +268,20 @@ const DNAVisualizerCard = React.memo(function DNAVisualizerCard({
     }
   }, [isPlaying, reduceMotion])
 
+  // 使用 expo-audio 的新 API 控制播放
   useEffect(() => {
-    let cancelled = false
-    const handleAudio = async () => {
-      if (transitionRef.current) {
-        await transitionRef.current.catch(() => {})
-      }
-
-      const transition = (async () => {
-        transitionState.current = isPlaying ? 'starting' : 'stopping'
-        try {
-          if (isPlaying) {
-            if (!soundRef.current || currentSourceRef.current !== selectedSource) {
-              if (soundRef.current) {
-                await soundRef.current.stopAsync().catch(() => {})
-                await soundRef.current.unloadAsync().catch(() => {})
-              }
-              const sound = new Audio.Sound()
-              soundRef.current = sound
-              await sound.loadAsync(selectedSource, { shouldPlay: false, isLooping: true, volume: 0 })
-              currentSourceRef.current = selectedSource
-            }
-            const sound = soundRef.current
-            await sleep(120)
-            await sound.playAsync().catch(() => {})
-            await fadeVolume(sound, 1, 360)
-          } else if (soundRef.current) {
-            const currentSound = soundRef.current
-            await fadeVolume(currentSound, 0, 280)
-            await currentSound.pauseAsync().catch(() => {})
-            await currentSound.stopAsync().catch(() => {})
-          }
-        } catch {
-          if (soundRef.current) {
-            soundRef.current.unloadAsync().catch(() => {})
-            soundRef.current = null
-            currentSourceRef.current = null
-          }
-        }
-        if (cancelled && soundRef.current) {
-          soundRef.current.unloadAsync().catch(() => {})
-          soundRef.current = null
-          currentSourceRef.current = null
-        }
-        transitionState.current = 'idle'
-      })()
-
-      transitionRef.current = transition
-      await transition
+    if (isPlaying) {
+      player.play()
+      player.loop = true
+    } else {
+      player.pause()
     }
-
-    handleAudio()
-    return () => {
-      cancelled = true
-    }
-  }, [isPlaying, selectedSource])
-
-  useEffect(() => {
-    return () => {
-      fadeToken.current += 1
-      if (soundRef.current) {
-        fadeVolume(soundRef.current, 0, 200).catch(() => {})
-        soundRef.current.stopAsync().catch(() => {})
-        soundRef.current.unloadAsync().catch(() => {})
-        soundRef.current = null
-      }
-    }
-  }, [])
+  }, [isPlaying, player])
 
   return (
     <Pressable
       onPress={() => {
         if (cooldownRef.current) return
-        if (transitionState.current !== 'idle') return
         cooldownRef.current = true
         setTimeout(() => {
           cooldownRef.current = false

@@ -183,6 +183,7 @@ export const SkiaDanmakuLayer = React.forwardRef<SkiaDanmakuLayerRef, SkiaDanmak
     const idRef = useRef(0);
     const lastVideoTimeRef = useRef(0);
     const lastScheduleTimeRef = useRef(-1);
+    const danmakuTimerRef = useRef<NodeJS.Timeout | null>(null);
     const pausedAtRef = useRef<number | null>(null); // 暂停时的时钟值
     const totalPausedTime = useSharedValue(0); // 累计暂停时间（毫秒）
     const pausedAtClock = useSharedValue(0); // 暂停时的时钟值，0 表示未暂停
@@ -519,14 +520,52 @@ export const SkiaDanmakuLayer = React.forwardRef<SkiaDanmakuLayerRef, SkiaDanmak
       if (changed) {
         setRenderList([...active]);
       }
+
+      // 动态调度：弹幕稀疏时降低 tick 频率，减少 JS 线程压力
+      const MIN_TICK_MS = 50;
+      const MAX_TICK_MS_IDLE = 1000;
+      const MAX_TICK_MS_ACTIVE = 250;
+
+      if (pointerRef.current < pool.length) {
+        const next = pool[pointerRef.current];
+        const secondsToNextWindow = next.time - (videoTime + windowAhead);
+        if (secondsToNextWindow > 0) {
+          const maxTick = active.length > 0 ? MAX_TICK_MS_ACTIVE : MAX_TICK_MS_IDLE;
+          return Math.min(maxTick, Math.max(MIN_TICK_MS, Math.floor(secondsToNextWindow * 1000)));
+        }
+      }
+
+      return active.length > 0 ? MAX_TICK_MS_ACTIVE : MAX_TICK_MS_IDLE;
     }, [width, config, spawnScrollDanmaku, spawnTopDanmaku, spawnBottomDanmaku, clock]);
 
     // 主循环
     useEffect(() => {
       if (!visible || !isPlaying || !width || !height || !fontMgr) return;
 
-      const interval = setInterval(scheduleDanmaku, 50);
-      return () => clearInterval(interval);
+      let cancelled = false;
+
+      const loop = () => {
+        if (cancelled) return;
+
+        let delay = 50;
+        try {
+          delay = scheduleDanmaku();
+        } catch (e) {
+          // ignore
+        }
+
+        danmakuTimerRef.current = setTimeout(loop, delay);
+      };
+
+      loop();
+
+      return () => {
+        cancelled = true;
+        if (danmakuTimerRef.current) {
+          clearTimeout(danmakuTimerRef.current);
+          danmakuTimerRef.current = null;
+        }
+      };
     }, [visible, isPlaying, width, height, scheduleDanmaku]);
 
     // Seek 处理 - 复刻 Canvas 版本
@@ -573,7 +612,7 @@ export const SkiaDanmakuLayer = React.forwardRef<SkiaDanmakuLayerRef, SkiaDanmak
 
     return (
       <View style={styles.container} pointerEvents="none" onLayout={handleLayout}>
-        {size && (
+        {width > 0 && height > 0 && (
           <Canvas style={StyleSheet.absoluteFill}>
             <Group opacity={config.opacity}>
               {renderList.map((d) => (

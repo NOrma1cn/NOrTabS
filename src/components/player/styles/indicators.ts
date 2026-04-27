@@ -1,109 +1,154 @@
 /**
- * 指示器和面板样式
- * Material 3 无彩色风格
+ * 手势指示器样式 - 大屏边缘增强版
  */
 
 import { StyleSheet } from 'react-native';
-import { COLORS, SIZES } from '../constants';
+import { COLORS } from '../constants';
 
-// 手势指示器样式
 export const indicatorStyles = StyleSheet.create({
+  // 基础容器
   container: {
-    position: 'absolute',
-    top: '50%',
-    left: '50%',
-    transform: [{ translateX: -70 }, { translateY: -35 }],
-    width: 140,
-    height: 70,
-    backgroundColor: COLORS.SURFACE_DIM,
-    borderRadius: 16,
-    justifyContent: 'center',
-    alignItems: 'center',
-    zIndex: 25,
-    borderWidth: 1,
-    borderColor: COLORS.OUTLINE,
-  },
-
-  text: {
-    color: COLORS.TEXT_PRIMARY,
-    fontSize: 14,
-    fontWeight: '500',
-    marginTop: 6,
-  },
-});
-
-// 画质面板样式
-export const qualityPanelStyles = StyleSheet.create({
-  container: {
-    position: 'absolute',
-    top: 56,
-    right: 16,
-    width: 180,
-    backgroundColor: COLORS.SURFACE_DIM,
-    borderRadius: 16,
-    padding: 8,
-    borderWidth: 1,
-    borderColor: COLORS.OUTLINE,
-    zIndex: 30,
-  },
-
-  backdrop: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
     bottom: 0,
-    zIndex: 29,
+    zIndex: 100,
+    pointerEvents: 'none',
   },
 
+  // 侧边指示器容器（亮度/音量）
+  sideWrapper: {
+    position: 'absolute',
+    top: '30%',
+    height: '40%',
+    width: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+  },
+
+  leftWrapper: {
+    left: 40,
+  },
+
+  rightWrapper: {
+    right: 40,
+  },
+
+  // 垂直胶囊条轨道
+  verticalTrack: {
+    width: 6,
+    flex: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    borderRadius: 3,
+    overflow: 'hidden',
+    justifyContent: 'flex-end',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.05)',
+  },
+
+  // 垂直填充
+  verticalFill: {
+    width: '100%',
+    backgroundColor: COLORS.WHITE,
+    borderRadius: 3,
+  },
+
+  iconBox: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  text: {
+    color: COLORS.TEXT_PRIMARY,
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+
+  // 中心 Seek 指示器
+  centerSeekBox: {
+    position: 'absolute',
+    top: '25%',
+    alignSelf: 'center',
+    backgroundColor: 'rgba(20, 20, 20, 0.8)',
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 30,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+  },
+
+  seekText: {
+    color: COLORS.TEXT_PRIMARY,
+    fontSize: 20,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+});
+
+export const qualityPanelStyles = StyleSheet.create({
+  backdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
+  container: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 24,
+    borderRadius: 16,
+    backgroundColor: 'rgba(20,20,20,0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    overflow: 'hidden',
+  },
   item: {
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(255,255,255,0.10)',
   },
-
   itemActive: {
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: 'rgba(255,255,255,0.10)',
   },
-
   itemDisabled: {
-    opacity: 0.38,
+    opacity: 0.5,
   },
-
   itemText: {
     color: COLORS.TEXT_PRIMARY,
     fontSize: 14,
-    fontWeight: '500',
+    fontWeight: '700',
   },
-
   itemTextActive: {
     color: COLORS.WHITE,
   },
-
   tag: {
-    paddingHorizontal: 6,
+    paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.12)',
   },
-
   tagVip: {
-    backgroundColor: 'rgba(225, 164, 255, 0.2)',
+    backgroundColor: 'rgba(251, 114, 153, 0.22)',
   },
-
   tagText: {
-    color: COLORS.ACCENT,
+    color: COLORS.TEXT_PRIMARY,
     fontSize: 10,
-    fontWeight: '600',
+    fontWeight: '800',
   },
-
   checkIcon: {
     opacity: 0,
   },
-
   checkIconActive: {
     opacity: 1,
   },

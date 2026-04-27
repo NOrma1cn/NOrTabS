@@ -15,6 +15,8 @@ export { mapReplyToCommentItem } from './useVideoDetail';
 
 export { useComments } from './useComments';
 
+export { useVideoOnline } from './useVideoOnline';
+
 export { useDanmaku } from './useDanmaku';
 export type { DanmakuItem, DanmakuConfig } from './useDanmaku';
 
@@ -25,6 +27,7 @@ export type { SubtitleLine } from './useSubtitle';
 
 export { useFlyAnimation } from './useFlyAnimation';
 
-export { useDashPlayer, mapQualityOption } from './useDashPlayer';
+export { useDashPlayer } from './useDashPlayer';
 
-export { useFullscreen } from '../useFullscreen';
+export * from '../useFullscreen';
+export * from './useVideoshot';

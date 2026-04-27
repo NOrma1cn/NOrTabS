@@ -32,6 +32,7 @@ import {
   type SettingsValues,
 } from '../../config/settingsManager';
 import type { RootStackParamList } from '../../navigation/RootNavigator';
+import { useResponsive } from '../../utils/responsive';
 
 import { SettingsPanelProvider, useSettingsPanel } from './context';
 import type { SettingsPanel } from './types';
@@ -54,6 +55,7 @@ import {
   ExperimentalDeveloperPanel,
   AccountPanel,
   AboutPanel,
+  DownloadPanel,
 } from './panels';
 
 // 面板注册表
@@ -65,6 +67,7 @@ const PANELS: Record<string, { title: string; component: React.FC<any> }> = {
   licenses: { title: '开源许可', component: LicensesPanel },
   decoder: { title: '解码器', component: DecoderPanel },
   audioQuality: { title: '伴音音质', component: AudioQualityPanel },
+  download: { title: '下载', component: DownloadPanel },
   danmaku: { title: '弹幕设置', component: DanmakuPanel },
   subtitle: { title: '字幕', component: SubtitlePanel },
   experimental: { title: '实验性功能', component: ExperimentalPanel },
@@ -99,23 +102,23 @@ const createStyles = (
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: layout.isNarrow ? 14 : 18,
-    paddingVertical: layout.isNarrow ? 16 : 20,
+    paddingHorizontal: layout.isNarrow ? 12 : 16,
+    paddingVertical: layout.isNarrow ? 12 : 16,
   },
   valueText: {
-    fontSize: 14,
+    fontSize: 13,
     color: colors.textSecondary,
   },
   footer: {
     alignItems: 'center',
-    paddingVertical: 32,
+    paddingVertical: 24,
   },
   footerText: {
-    fontSize: 13,
+    fontSize: 12,
     color: colors.textSecondary,
   },
   footerSubText: {
-    fontSize: 11,
+    fontSize: 10,
     color: colors.textSecondary,
     marginTop: 4,
     opacity: 0.6,
@@ -129,25 +132,25 @@ const createStyles = (
     flex: 1,
   },
   detailScrollContent: {
-    padding: 24,
-    maxWidth: 600,
+    padding: 20,
+    maxWidth: 500,
     alignSelf: 'center',
     width: '100%',
   },
   detailHeader: {
-    height: 56,
+    height: 48,
     paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
   },
   breadcrumbText: {
-    fontSize: 17,
-    color: undefined, // 会在使用时设置
+    fontSize: 15,
+    color: undefined, 
   },
   breadcrumbSeparator: {
-    fontSize: 17,
-    color: undefined, // 会在使用时设置
-    marginHorizontal: 8,
+    fontSize: 15,
+    color: undefined, 
+    marginHorizontal: 6,
   },
   detailEmpty: {
     flex: 1,
@@ -303,6 +306,19 @@ const DetailPanel = memo(function DetailPanel({
             onAudioQualityChange={(q: SettingsValues['audioQuality']) => updateSetting('audioQuality', q)}
           />
         );
+      case 'download':
+        return (
+          <PanelComponent
+            colors={colors}
+            settings={{
+              downloadWifiOnly: settings.downloadWifiOnly ?? false,
+              downloadMaxConcurrent: (settings.downloadMaxConcurrent ?? 1) as any,
+              downloadRetryCount: (settings.downloadRetryCount ?? 3) as any,
+              downloadStorage: (settings.downloadStorage ?? 'internal') as any,
+            }}
+            onSettingChange={(key: string, value: any) => updateSetting(key as keyof SettingsValues, value)}
+          />
+        );
       case 'danmaku':
         return (
           <PanelComponent
@@ -356,7 +372,10 @@ const DetailPanel = memo(function DetailPanel({
         <Animated.View style={[styles.detailAnimated, detailAnimatedStyle]}>
           <ScrollView
             style={styles.detailScroll}
-            contentContainerStyle={styles.detailScrollContent}
+            contentContainerStyle={[
+              styles.detailScrollContent,
+              displayPanel?.id === 'about' && { maxWidth: 1000 }
+            ]}
             showsVerticalScrollIndicator={false}
           >
             {renderPanelContent()}
@@ -596,6 +615,24 @@ const PrimaryMenu = memo(function PrimaryMenu({
           />
         </SettingSection>
 
+        {/* 下载 */}
+        <SettingSection title="下载" colors={colors}>
+          <SettingItem
+            icon={<SettingIcon name="download-outline" color={colors.textSecondary} />}
+            title="离线下载"
+            subtitle="队列 / 并发 / 重试 / 存储位置"
+            value={(
+              <Text style={styles.valueText}>
+                {(settings.downloadWifiOnly ?? false) ? '仅Wi-Fi' : '任意网络'} · 并发{settings.downloadMaxConcurrent ?? 1} · 重试{settings.downloadRetryCount ?? 3} · {(settings.downloadStorage ?? 'internal') === 'external' ? '外部' : '内部'}
+              </Text>
+            )}
+            onPress={() => openPanelById('download')}
+            isLast
+            colors={colors}
+            reduceMotion={reduceMotion}
+          />
+        </SettingSection>
+
         {/* 隐私 */}
         <SettingSection title="隐私" colors={colors}>
           <SettingToggle
@@ -688,15 +725,17 @@ const PrimaryMenu = memo(function PrimaryMenu({
 
 // 主组件
 export default function SettingsScreen({ offline = false }: { offline?: boolean }) {
+  const { moderateScale, width: screenWidth } = useResponsive();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { colors, setTheme, setReduceMotion, refreshFromSettings } = useTheme();
   const { authInfo, logout } = useAuth();
-  const { width: screenWidth } = useWindowDimensions();
   const { settings: cachedSettings, isCached } = useCachedSettings();
+  
   const primaryWidth = useMemo(
-    () => Math.min(420, Math.max(260, Math.round(screenWidth * 0.38))),
-    [screenWidth]
+    () => moderateScale(300, 0.25), // Compact sidebar for settings
+    [moderateScale]
   );
+  
   const styles = useMemo(
     () => createStyles(colors, { primaryWidth, isNarrow: screenWidth < 768 }),
     [colors, primaryWidth, screenWidth]

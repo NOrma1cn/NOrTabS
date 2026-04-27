@@ -44,6 +44,16 @@ class ExpoMedia3PlayerModule : Module() {
         view.setRate(rate)
       }
 
+      // 偏好画质 (DASH Representation ID)
+      Prop("preferredQuality") { view: Media3PlayerView, qn: Int ->
+        view.setPreferredQuality(qn)
+      }
+
+      // PlayerView surface type: "surface" | "texture" | "default"
+      Prop("surfaceType") { view: Media3PlayerView, surfaceType: String? ->
+        view.setSurfaceType(surfaceType ?: "default")
+      }
+
       // ============ 弹幕相关 Props ============
 
       // 弹幕列表
@@ -80,6 +90,31 @@ class ExpoMedia3PlayerModule : Module() {
       Prop("danmakuAnimating") { view: Media3PlayerView, animating: Boolean ->
         view.setDanmakuAnimating(animating)
       }
+      
+      // 弹幕密度 (1-4)
+      Prop("danmakuDensity") { view: Media3PlayerView, density: Int ->
+        view.setDanmakuDensity(density)
+      }
+
+      // 屏蔽滚动弹幕
+      Prop("danmakuBlockScroll") { view: Media3PlayerView, block: Boolean ->
+        view.setDanmakuBlockScroll(block)
+      }
+
+      // 屏蔽顶部弹幕
+      Prop("danmakuBlockTop") { view: Media3PlayerView, block: Boolean ->
+        view.setDanmakuBlockTop(block)
+      }
+
+      // 屏蔽底部弹幕
+      Prop("danmakuBlockBottom") { view: Media3PlayerView, block: Boolean ->
+        view.setDanmakuBlockBottom(block)
+      }
+
+      // 屏蔽彩色弹幕
+      Prop("danmakuBlockColor") { view: Media3PlayerView, block: Boolean ->
+        view.setDanmakuBlockColor(block)
+      }
 
       // ============ 字幕相关 Props ============
 
@@ -108,9 +143,25 @@ class ExpoMedia3PlayerModule : Module() {
         view.setSubtitlePosition(position)
       }
 
+      // 字幕字重
+      Prop("subtitleFontWeight") { view: Media3PlayerView, weight: Int ->
+        view.setSubtitleFontWeight(weight)
+      }
+
       // 字幕动画状态（全屏动画期间隐藏字幕）
       Prop("subtitleAnimating") { view: Media3PlayerView, animating: Boolean ->
         view.setSubtitleAnimating(animating)
+      }
+
+      // 媒体元数据（通知/锁屏控制使用）
+      Prop("mediaTitle") { view: Media3PlayerView, title: String? ->
+        view.setMediaTitle(title)
+      }
+      Prop("mediaArtist") { view: Media3PlayerView, artist: String? ->
+        view.setMediaArtist(artist)
+      }
+      Prop("mediaArtwork") { view: Media3PlayerView, artwork: String? ->
+        view.setMediaArtwork(artwork)
       }
 
       // 辉光颜色采样开关
@@ -144,6 +195,11 @@ class ExpoMedia3PlayerModule : Module() {
       // 获取视频时长 (毫秒)
       AsyncFunction("getDuration") { view: Media3PlayerView ->
         view.getDuration()
+      }
+
+      // 释放播放器资源（用于全局播放器不卸载 view 的场景）
+      AsyncFunction("release") { view: Media3PlayerView ->
+        view.release()
       }
     }
   }

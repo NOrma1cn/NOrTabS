@@ -1,468 +1,571 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   Pressable,
-  useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { PanelProps } from '../types';
 import * as Haptics from 'expo-haptics';
+import { LinearGradient } from 'expo-linear-gradient';
+import Animated, { 
+  FadeInDown, 
+  FadeInUp,
+  ZoomIn
+} from 'react-native-reanimated';
+import { BlurView } from 'expo-blur';
 
 interface AboutPanelProps extends PanelProps {
   colors: any;
 }
 
-export function AboutPanel({ colors }: AboutPanelProps) {
-  const { width } = useWindowDimensions();
-  const cardWidth = Math.min(400, width - 48);
+const AtomCard = ({ 
+  children, 
+  style, 
+  delay = 0, 
+  gradientColors,
+  onPress
+}: { 
+  children: React.ReactNode; 
+  style?: any; 
+  delay?: number;
+  gradientColors?: readonly [string, string, ...string[]];
+  onPress?: () => void;
+}) => {
+  const Content = (
+    <Animated.View 
+      entering={FadeInDown.delay(delay).duration(500)}
+      style={[styles.atomCardContainer, style]}
+    >
+      {gradientColors ? (
+        <LinearGradient
+          colors={gradientColors}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.atomGradient}
+        >
+          {children}
+        </LinearGradient>
+      ) : (
+        <View style={styles.atomContent}>
+          {children}
+        </View>
+      )}
+    </Animated.View>
+  );
 
-  const handleVersionPress = () => {
+  if (onPress) {
+    return (
+      <Pressable onPress={onPress} style={({ pressed }) => [
+        { transform: [{ scale: pressed ? 0.98 : 1 }] }
+      ]}>
+        {Content}
+      </Pressable>
+    );
+  }
+  return Content;
+};
+
+export function AboutPanel({ colors }: AboutPanelProps) {
+  const gap = 16;
+  const innerGap = 12;
+
+  const handleLink = (url: string) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    // Linking.openURL(url).catch(() => {});
   };
 
-  // 生成模拟渐变的装饰颜色
-  const accentColor = colors.accent || '#4e9cff';
-  const gradientColors = useMemo(() => ({
-    primary: accentColor,
-    secondary: `${accentColor}99`,
-    tertiary: `${accentColor}66`,
-  }), [accentColor]);
+  const handleUpdateCheck = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+  };
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
-    >
-      {/* 顶部装饰卡片 - 模拟渐变效果 */}
-      <View
-        style={[
-          styles.headerCard,
-          { width: cardWidth, backgroundColor: gradientColors.primary },
-        ]}
-      >
-        {/* 网格纹理效果 */}
-        <View style={styles.gridOverlay}>
-          {Array.from({ length: 6 }).map((_, i) => (
-            <View key={i} style={[styles.gridLineH, { top: i * 40 }]} />
-          ))}
-          {Array.from({ length: 4 }).map((_, i) => (
-            <View key={i} style={[styles.gridLineV, { left: i * (cardWidth / 3) }]} />
-          ))}
-        </View>
+    <View style={styles.container}>
+      <View style={styles.masonryContainer}>
+        
+        {/* Left Column (Main Visuals) */}
+        <View style={[styles.column, { flex: 1.6 }]}>
+          {/* Hero Atom */}
+          <AtomCard 
+            delay={0}
+            gradientColors={['#4e9cff', '#2d6cdf']}
+            style={[styles.heroCard, { height: 260 }]}
+            onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
+          >
+            <View style={styles.heroPattern}>
+               <Ionicons name="logo-youtube" size={200} color="rgba(255,255,255,0.08)" style={{ position: 'absolute', right: -40, bottom: -50, transform: [{ rotate: '-15deg' }] }} />
+            </View>
+            <View style={styles.heroContent}>
+              <View style={styles.heroIconBadge}>
+                <Ionicons name="logo-youtube" size={48} color="#4e9cff" />
+              </View>
+              <View>
+                <Text style={styles.heroTitle}>NOrTabS</Text>
+                <Text style={styles.heroSubtitle}>Tablet Optimized Client</Text>
+              </View>
+            </View>
+            <View style={styles.heroFooter}>
+               <Text style={styles.buildText}>Designed for Landscape</Text>
+            </View>
+          </AtomCard>
 
-        {/* 光晕效果 */}
-        <View style={[styles.glowCircle, styles.glowCircle1]} />
-        <View style={[styles.glowCircle, styles.glowCircle2]} />
+          {/* Nested Tech Grid (RN + Expo) */}
+          <View style={{ flexDirection: 'row', gap: innerGap }}>
+            <AtomCard 
+              delay={200} 
+              style={{ flex: 1, height: 110, backgroundColor: colors.surface }}
+            >
+              <View style={styles.compactRow}>
+                <View style={[styles.iconCircleSmall, { backgroundColor: 'rgba(97, 218, 251, 0.15)' }]}>
+                  <Ionicons name="code-slash" size={20} color="#61dafb" />
+                </View>
+                <View>
+                  <Text style={[styles.gridTitleSmall, { color: colors.textPrimary }]}>React Native</Text>
+                  <Text style={[styles.gridValueSmall, { color: colors.textSecondary }]}>0.81.5</Text>
+                </View>
+              </View>
+            </AtomCard>
 
-        {/* 应用图标 */}
-        <View style={styles.iconContainer}>
-          <View style={styles.appIcon}>
-            <Ionicons name="logo-youtube" size={40} color="#fff" />
+            <AtomCard 
+              delay={300} 
+              style={{ flex: 1, height: 110, backgroundColor: colors.surface }}
+            >
+               <View style={styles.compactRow}>
+                <View style={[styles.iconCircleSmall, { backgroundColor: 'rgba(255, 255, 255, 0.1)' }]}>
+                  <Ionicons name="cube" size={20} color="#fff" />
+                </View>
+                <View>
+                  <Text style={[styles.gridTitleSmall, { color: colors.textPrimary }]}>Expo</Text>
+                  <Text style={[styles.gridValueSmall, { color: colors.textSecondary }]}>SDK 54</Text>
+                </View>
+              </View>
+            </AtomCard>
           </View>
+
+          {/* Story Card */}
+          <AtomCard 
+            delay={500}
+            style={[styles.descCard, { backgroundColor: colors.surface, flex: 1 }]}
+          >
+            <Text style={[styles.descTitle, { color: colors.textPrimary }]}>The Story</Text>
+            <Text style={[styles.descText, { color: colors.textSecondary }]}>
+              NOrTabS was born from a simple need: a truly native, fluid Bilibili experience for Android tablets.
+              Inspired by modern "Bento" design principles, every interaction is crafted to be delightful.
+            </Text>
+            <View style={styles.spacer} />
+            <View style={styles.contributorRow}>
+               <Ionicons name="heart" size={16} color="#ff4d4f" style={{ marginRight: 6 }} />
+               <Text style={[styles.footerText, { color: colors.textSecondary }]}>Built with passion by the NOrTabS Team</Text>
+            </View>
+          </AtomCard>
         </View>
 
-        {/* 应用名称 */}
-        <Text style={styles.appName}>NOrTabS</Text>
-        <Text style={styles.appSubtitle}>平板优化的 B 站客户端</Text>
+        {/* Right Column (Functional Stack) */}
+        <View style={[styles.column, { flex: 1 }]}>
+          
+          {/* Version */}
+          <AtomCard 
+             delay={100}
+             style={{ height: 110, backgroundColor: colors.surface }}
+           >
+             <View style={styles.cardHeader}>
+               <Text style={[styles.cardLabel, { color: colors.textSecondary }]}>Version</Text>
+               <Ionicons name="git-branch-outline" size={16} color={colors.textSecondary} />
+             </View>
+             <Text style={[styles.bigStat, { color: colors.textPrimary }]}>1.0.0</Text>
+             <Text style={[styles.statSub, { color: colors.accent }]}>Beta Channel</Text>
+           </AtomCard>
 
-        {/* 版本号 - 可点击 */}
-        <Pressable
-          onPress={handleVersionPress}
-          style={({ pressed }) => [
-            styles.versionButton,
-            pressed && styles.versionButtonPressed,
-          ]}
+           {/* Update Action */}
+           <AtomCard 
+             delay={200}
+             gradientColors={['rgba(52, 199, 89, 0.15)', 'rgba(52, 199, 89, 0.05)']}
+             style={{ height: 80, borderWidth: 1, borderColor: 'rgba(52, 199, 89, 0.2)', justifyContent: 'center' }}
+             onPress={handleUpdateCheck}
+           >
+             <View style={[styles.centerContent, { flexDirection: 'row' }]}>
+               <Ionicons name="cloud-download-outline" size={24} color="#34c759" />
+               <Text style={[styles.actionText, { color: "#34c759" }]}>Check Update</Text>
+             </View>
+           </AtomCard>
+
+           {/* Platform */}
+           <AtomCard 
+            delay={400} 
+            style={{ height: 80, backgroundColor: colors.surface, justifyContent: 'center' }}
+          >
+            <View style={[styles.centerContent, { flexDirection: 'row' }]}>
+               <Ionicons name="logo-android" size={24} color="#3DDC84" style={{ marginRight: 8 }} />
+               <View>
+                 <Text style={[styles.gridTitleSmall, { color: colors.textPrimary }]}>Platform</Text>
+                 <Text style={[styles.gridValueSmall, { color: colors.textSecondary, fontSize: 12 }]}>Android 8.0+</Text>
+               </View>
+            </View>
+          </AtomCard>
+
+           {/* Links & Community */}
+           <AtomCard 
+             delay={600}
+             style={{ flex: 1, minHeight: 140, backgroundColor: colors.surface }}
+           >
+              <View style={styles.linkList}>
+                <Pressable onPress={() => handleLink('#')} style={styles.linkItem}>
+                  <View style={[styles.iconSmall, { backgroundColor: 'rgba(255, 193, 7, 0.15)' }]}>
+                     <Ionicons name="ribbon" size={18} color="#FFC107" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                     <Text style={[styles.linkTitle, { color: colors.textPrimary }]}>MIT License</Text>
+                  </View>
+                </Pressable>
+                
+                <View style={[styles.divider, { backgroundColor: colors.borderSoft, marginVertical: 12 }]} />
+
+                <Pressable onPress={() => handleLink('https://github.com')} style={styles.linkItem}>
+                  <View style={[styles.iconSmall, { backgroundColor: 'rgba(255, 255, 255, 0.1)' }]}>
+                     <Ionicons name="logo-github" size={18} color="#fff" />
+                  </View>
+                   <View style={{ flex: 1 }}>
+                     <Text style={[styles.linkTitle, { color: colors.textPrimary }]}>GitHub Source</Text>
+                  </View>
+                  <Ionicons name="arrow-forward" size={16} color={colors.textSecondary} />
+                </Pressable>
+
+                <View style={[styles.divider, { backgroundColor: colors.borderSoft, marginVertical: 12 }]} />
+
+                <Pressable onPress={() => handleLink('#issues')} style={styles.linkItem}>
+                  <View style={[styles.iconSmall, { backgroundColor: 'rgba(255, 77, 79, 0.15)' }]}>
+                     <Ionicons name="bug" size={18} color="#ff4d4f" />
+                  </View>
+                   <View style={{ flex: 1 }}>
+                     <Text style={[styles.linkTitle, { color: colors.textPrimary }]}>Bug Report</Text>
+                  </View>
+                  <Ionicons name="arrow-forward" size={16} color={colors.textSecondary} />
+                </Pressable>
+
+                <View style={[styles.divider, { backgroundColor: colors.borderSoft, marginVertical: 12 }]} />
+
+                <Pressable onPress={() => handleLink('#feature')} style={styles.linkItem}>
+                  <View style={[styles.iconSmall, { backgroundColor: 'rgba(255, 193, 7, 0.15)' }]}>
+                     <Ionicons name="bulb" size={18} color="#FFC107" />
+                  </View>
+                   <View style={{ flex: 1 }}>
+                     <Text style={[styles.linkTitle, { color: colors.textPrimary }]}>Feature Request</Text>
+                  </View>
+                  <Ionicons name="arrow-forward" size={16} color={colors.textSecondary} />
+                </Pressable>
+
+                <View style={[styles.divider, { backgroundColor: colors.borderSoft, marginVertical: 12 }]} />
+
+                <Pressable onPress={() => handleLink('#chat')} style={styles.linkItem}>
+                  <View style={[styles.iconSmall, { backgroundColor: 'rgba(78, 156, 255, 0.15)' }]}>
+                     <Ionicons name="chatbubbles" size={18} color="#4e9cff" />
+                  </View>
+                   <View style={{ flex: 1 }}>
+                     <Text style={[styles.linkTitle, { color: colors.textPrimary }]}>Community Chat</Text>
+                  </View>
+                  <Ionicons name="arrow-forward" size={16} color={colors.textSecondary} />
+                </Pressable>
+              </View>
+           </AtomCard>
+
+        </View>
+      </View>
+
+      {/* Bottom Section: Roadmap */}
+      <View style={{ marginTop: gap }}>
+        
+        {/* Roadmap Atom */}
+        <AtomCard 
+          delay={600}
+          style={[styles.roadmapCard, { backgroundColor: colors.surface }]}
         >
-          <Text style={styles.versionText}>v1.0.0</Text>
-          <Ionicons
-            name="information-circle-outline"
-            size={14}
-            color="rgba(255,255,255,0.7)"
-            style={{ marginLeft: 6 }}
-          />
-        </Pressable>
-
-        {/* 状态指示 */}
-        <View style={styles.statusRow}>
-          <View style={styles.statusBadge}>
-            <Ionicons name="checkmark-circle" size={14} color="#fff" />
-            <Text style={styles.statusText}>正式版</Text>
+          <View style={styles.cardHeader}>
+             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+               <Ionicons name="map-outline" size={18} color={colors.accent} style={{ marginRight: 8 }} />
+               <Text style={[styles.cardLabel, { color: colors.textSecondary }]}>Roadmap</Text>
+             </View>
+             <Text style={[styles.statSub, { fontSize: 11, color: colors.textSecondary }]}>2025 Q1</Text>
           </View>
-        </View>
+          
+          <View style={styles.timelineContainer}>
+             {/* Step 1 */}
+             <View style={styles.timelineItem}>
+                <View style={[styles.timelineDot, { backgroundColor: colors.accent }]} />
+                <Text style={[styles.timelineTitle, { color: colors.textPrimary }]}>Beta</Text>
+                <Text style={[styles.timelineDesc, { color: colors.textSecondary }]}>Public Release</Text>
+             </View>
+             <View style={[styles.timelineLine, { backgroundColor: colors.borderSoft }]} />
+             
+             {/* Step 2 */}
+             <View style={styles.timelineItem}>
+                <View style={[styles.timelineDot, { backgroundColor: colors.textSecondary, opacity: 0.5 }]} />
+                <Text style={[styles.timelineTitle, { color: colors.textPrimary }]}>Optimization</Text>
+                <Text style={[styles.timelineDesc, { color: colors.textSecondary }]}>60FPS UI</Text>
+             </View>
+             <View style={[styles.timelineLine, { backgroundColor: colors.borderSoft }]} />
+
+             {/* Step 3 */}
+             <View style={styles.timelineItem}>
+                <View style={[styles.timelineDot, { backgroundColor: colors.textSecondary, opacity: 0.3 }]} />
+                <Text style={[styles.timelineTitle, { color: colors.textPrimary }]}>Features</Text>
+                <Text style={[styles.timelineDesc, { color: colors.textSecondary }]}>DLNA / Casting</Text>
+             </View>
+          </View>
+        </AtomCard>
+
       </View>
 
-      {/* 关于说明卡片 */}
-      <View style={[styles.infoCard, { width: cardWidth, backgroundColor: colors.surface }]}>
-        <View style={styles.infoHeader}>
-          <Ionicons name="information-circle" size={20} color={colors.accent} />
-          <Text style={[styles.infoTitle, { color: colors.textPrimary }]}>关于本应用</Text>
-        </View>
-
-        <Text style={[styles.infoText, { color: colors.textPrimary }]}>
-          NOrTabS 是一款专为横屏平板设备优化的哔哩哔哩第三方客户端。
-        </Text>
-
-        <Text style={[styles.infoText, { color: colors.textPrimary }]}>
-          本应用基于 React Native + Expo 开发，使用了 B站公开的 API 接口，
-          旨在为平板用户提供更优质的使用体验。
-        </Text>
-
-        <View style={[styles.divider, { backgroundColor: colors.borderSoft }]} />
-
-        <View style={styles.infoRow}>
-          <Ionicons name="code-slash" size={18} color={colors.textSecondary} />
-          <Text style={[styles.infoLabel, { color: colors.textSecondary }]}>开发框架</Text>
-          <Text style={[styles.infoValue, { color: colors.textPrimary }]}>React Native 0.81 + Expo 54</Text>
-        </View>
-
-        <View style={styles.infoRow}>
-          <Ionicons name="color-palette" size={18} color={colors.textSecondary} />
-          <Text style={[styles.infoLabel, { color: colors.textSecondary }]}>主题系统</Text>
-          <Text style={[styles.infoValue, { color: colors.textPrimary }]}>深色 / AMOLED 纯黑</Text>
-        </View>
-
-        <View style={styles.infoRow}>
-          <Ionicons name="phone-portrait" size={18} color={colors.textSecondary} />
-          <Text style={[styles.infoLabel, { color: colors.textSecondary }]}>适配设备</Text>
-          <Text style={[styles.infoValue, { color: colors.textPrimary }]}>横屏平板 / 折叠屏</Text>
-        </View>
-
-        <View style={styles.infoRow}>
-          <Ionicons name="git-branch" size={18} color={colors.textSecondary} />
-          <Text style={[styles.infoLabel, { color: colors.textSecondary }]}>开源协议</Text>
-          <Text style={[styles.infoValue, { color: colors.textPrimary }]}>MIT License</Text>
-        </View>
-      </View>
-
-      {/* Android 系统说明 */}
-      <View style={[styles.androidCard, { width: cardWidth, backgroundColor: colors.surface }]}>
-        <View style={styles.androidHeader}>
-          <View style={styles.androidLogo}>
-            <Ionicons name="logo-android" size={24} color="#3DDC84" />
-          </View>
-          <Text style={[styles.androidTitle, { color: colors.textPrimary }]}>Android 系统</Text>
-        </View>
-
-        <View style={[styles.androidInfo, { backgroundColor: `${colors.textPrimary}08` }]}>
-          <View style={styles.androidRow}>
-            <Text style={[styles.androidLabel, { color: colors.textSecondary }]}>版本</Text>
-            <Text style={[styles.androidValue, { color: colors.textPrimary }]}>8.1.0+ (API Level 27)</Text>
-          </View>
-          <View style={styles.androidRow}>
-            <Text style={[styles.androidLabel, { color: colors.textSecondary }]}>内核</Text>
-            <Text style={[styles.androidValue, { color: colors.textPrimary }]}>React Native (Hermes)</Text>
-          </View>
-          <View style={styles.androidRow}>
-            <Text style={[styles.androidLabel, { color: colors.textSecondary }]}>安全性</Text>
-            <Text style={[styles.androidValue, { color: colors.textPrimary }]}>已通过基础安全检测</Text>
-          </View>
-        </View>
-
-        <Text style={[styles.androidLegal, { color: colors.textSecondary }]}>
-          Android 是 Google LLC 的商标。本应用为非官方第三方客户端，
-          与哔哩哔哩（bilibili）及 Google 公司无直接关联。
-        </Text>
-      </View>
-
-      {/* 隐私声明 */}
-      <View style={[styles.privacyCard, { width: cardWidth, backgroundColor: colors.surface }]}>
-        <View style={styles.privacyHeader}>
-          <Ionicons name="shield-checkmark" size={20} color={colors.accent} />
-          <Text style={[styles.privacyTitle, { color: colors.textPrimary }]}>隐私与安全</Text>
-        </View>
-
-        <Text style={[styles.privacyText, { color: colors.textSecondary }]}>
-          本应用不会收集您的个人信息。所有数据（如观看历史、搜索记录等）均存储在本地设备中。
-        </Text>
-
-        <Text style={[styles.privacyText, { color: colors.textSecondary }]}>
-          登录时使用的 Cookie 仅用于访问 B站官方 API，不会上传至任何第三方服务器。
-        </Text>
-      </View>
-
-      {/* 免责声明 */}
-      <View style={[styles.disclaimerCard, { width: cardWidth, backgroundColor: `${colors.textSecondary}08` }]}>
-        <Ionicons name="alert-circle-outline" size={18} color={colors.textSecondary} />
+      {/* Disclaimer Footer */}
+      <Animated.View 
+        entering={FadeInDown.delay(800).duration(500)}
+        style={styles.disclaimerContainer}
+      >
         <Text style={[styles.disclaimerText, { color: colors.textSecondary }]}>
           免责声明：本应用仅供学习和研究使用。使用本应用产生的任何后果由用户自行承担。
           本应用与哔哩哔哩（bilibili）不存在任何形式的关联、代言或合作关系。
         </Text>
-      </View>
-
-      {/* 页脚 */}
-      <View style={styles.footer}>
-        <Text style={[styles.footerText, { color: colors.textSecondary }]}>Made with love by NOrTabS Team</Text>
-        <Text style={[styles.footerSubText, { color: colors.textSecondary }]}>2024-2025</Text>
-      </View>
-    </ScrollView>
+      </Animated.View>
+      
+      <View style={{ height: 40 }} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
+    width: '100%',
   },
-  content: {
-    padding: 24,
-    alignItems: 'center',
-    paddingBottom: 48,
+  masonryContainer: {
+    flexDirection: 'row',
+    gap: 16,
+    width: '100%',
   },
-  // 顶部装饰卡片
-  headerCard: {
-    borderRadius: 24,
-    padding: 24,
-    alignItems: 'center',
-    marginBottom: 16,
-    overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.15,
-    shadowRadius: 16,
-    elevation: 8,
+  column: {
+    gap: 12,
   },
-  // 网格纹理
-  gridOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    opacity: 0.06,
+  disclaimerContainer: {
+    marginTop: 32,
+    paddingHorizontal: 12,
   },
-  gridLineH: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    height: 1,
-    backgroundColor: '#fff',
-  },
-  gridLineV: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    width: 1,
-    backgroundColor: '#fff',
-  },
-  // 光晕效果
-  glowCircle: {
-    position: 'absolute',
-    borderRadius: 100,
-    backgroundColor: '#fff',
-    opacity: 0.08,
-  },
-  glowCircle1: {
-    width: 200,
-    height: 200,
-    top: -80,
-    right: -60,
-  },
-  glowCircle2: {
-    width: 150,
-    height: 150,
-    bottom: -40,
-    left: -40,
-  },
-  iconContainer: {
-    marginBottom: 16,
-    zIndex: 1,
-  },
-  appIcon: {
-    width: 80,
-    height: 80,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 2,
-    borderColor: 'rgba(255,255,255,0.3)',
-  },
-  appName: {
-    fontSize: 28,
-    fontWeight: '700',
-    color: '#fff',
-    letterSpacing: 1,
-    zIndex: 1,
-  },
-  appSubtitle: {
-    fontSize: 14,
-    color: 'rgba(255,255,255,0.8)',
-    marginTop: 4,
+  disclaimerText: {
+    fontSize: 11,
     textAlign: 'center',
-    zIndex: 1,
+    opacity: 0.5,
+    lineHeight: 16,
   },
-  versionButton: {
+  atomCardContainer: {
+    borderRadius: 24,
+    overflow: 'hidden',
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    elevation: 5,
+  },
+  atomGradient: {
+    flex: 1,
+    padding: 24,
+  },
+  atomContent: {
+    flex: 1,
+    padding: 20,
+    justifyContent: 'center',
+  },
+  // Hero
+  heroCard: {
+    width: '100%',
+  },
+  heroPattern: {
+    ...StyleSheet.absoluteFillObject,
+    overflow: 'hidden',
+  },
+  heroContent: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    backgroundColor: 'rgba(255,255,255,0.15)',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.2)',
-    zIndex: 1,
+    marginBottom: 'auto',
+    marginTop: 12,
   },
-  versionButtonPressed: {
-    backgroundColor: 'rgba(255,255,255,0.25)',
-    transform: [{ scale: 0.98 }],
+  heroIconBadge: {
+    width: 80,
+    height: 80,
+    borderRadius: 24,
+    backgroundColor: '#fff',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 20,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
   },
-  versionText: {
-    fontSize: 14,
-    fontWeight: '600',
+  heroTitle: {
+    fontSize: 36,
+    fontWeight: '800',
     color: '#fff',
     letterSpacing: 0.5,
   },
-  statusRow: {
-    marginTop: 12,
-    zIndex: 1,
-  },
-  statusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  statusText: {
-    fontSize: 12,
-    color: '#fff',
-    marginLeft: 4,
+  heroSubtitle: {
+    fontSize: 16,
+    color: 'rgba(255,255,255,0.9)',
+    marginTop: 4,
     fontWeight: '500',
   },
-  // 关于说明卡片
-  infoCard: {
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 16,
+  heroFooter: {
+    flexDirection: 'row',
+    justifyContent: 'flex-start',
+    alignItems: 'flex-end',
   },
-  infoHeader: {
+  buildText: {
+    color: 'rgba(255,255,255,0.6)',
+    fontSize: 13,
+    fontFamily: 'monospace',
+    backgroundColor: 'rgba(0,0,0,0.1)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  // Compact Cards
+  compactRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 12,
+    height: '100%',
   },
-  infoTitle: {
-    fontSize: 17,
-    fontWeight: '600',
-    marginLeft: 8,
-  },
-  infoText: {
-    fontSize: 14,
-    lineHeight: 22,
-    marginBottom: 10,
-  },
-  divider: {
-    height: 1,
-    marginVertical: 16,
-  },
-  infoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  infoLabel: {
-    fontSize: 14,
-    width: 80,
-    marginLeft: 8,
-  },
-  infoValue: {
-    fontSize: 14,
-    flex: 1,
-    textAlign: 'right',
-  },
-  // Android 系统卡片
-  androidCard: {
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 16,
-  },
-  androidHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  androidLogo: {
+  iconCircleSmall: {
     width: 40,
     height: 40,
-    borderRadius: 10,
-    backgroundColor: 'rgba(61, 220, 132, 0.1)',
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
+    marginRight: 12,
   },
-  androidTitle: {
-    fontSize: 17,
+  gridTitleSmall: {
+    fontSize: 14,
     fontWeight: '600',
-    marginLeft: 10,
+    marginBottom: 2,
   },
-  androidInfo: {
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 12,
+  gridValueSmall: {
+    fontSize: 12,
   },
-  androidRow: {
+  // Cards
+  cardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingVertical: 6,
-  },
-  androidLabel: {
-    fontSize: 14,
-  },
-  androidValue: {
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  androidLegal: {
-    fontSize: 11,
-    lineHeight: 16,
-  },
-  // 隐私声明
-  privacyCard: {
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 16,
-  },
-  privacyHeader: {
-    flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 12,
-  },
-  privacyTitle: {
-    fontSize: 17,
-    fontWeight: '600',
-    marginLeft: 8,
-  },
-  privacyText: {
-    fontSize: 14,
-    lineHeight: 22,
     marginBottom: 8,
   },
-  // 免责声明
-  disclaimerCard: {
-    flexDirection: 'row',
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 24,
+  cardLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
   },
-  disclaimerText: {
-    flex: 1,
-    fontSize: 11,
-    lineHeight: 18,
-    marginLeft: 8,
+  bigStat: {
+    fontSize: 32,
+    fontWeight: '700',
+    letterSpacing: -1,
   },
-  // 页脚
-  footer: {
+  statSub: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  centerContent: {
     alignItems: 'center',
-    paddingVertical: 8,
+    justifyContent: 'center',
+    gap: 8,
+  },
+  actionText: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  // Description
+  descCard: {
+    padding: 24,
+  },
+  descTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+  descText: {
+    fontSize: 15,
+    lineHeight: 24,
+    opacity: 0.8,
+  },
+  spacer: {
+    flex: 1,
+    minHeight: 16,
+  },
+  contributorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   footerText: {
     fontSize: 13,
+    fontWeight: '500',
   },
-  footerSubText: {
+  // Links
+  linkList: {
+    justifyContent: 'center',
+    height: '100%',
+  },
+  linkItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  divider: {
+    height: 1,
+    width: '100%',
+  },
+  iconSmall: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 12,
+  },
+  linkTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  // Roadmap
+  roadmapCard: {
+    width: '100%',
+    padding: 24,
+  },
+  timelineContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 16,
+    justifyContent: 'space-between',
+  },
+  timelineItem: {
+    alignItems: 'center',
+    zIndex: 1,
+  },
+  timelineDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    marginBottom: 8,
+  },
+  timelineLine: {
+    flex: 1,
+    height: 2,
+    marginHorizontal: -12,
+    marginBottom: 28, // Adjust to align with dots roughly or just use absolute positioning
+    zIndex: 0,
+    opacity: 0.3,
+  },
+  timelineTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  timelineDesc: {
     fontSize: 11,
-    marginTop: 2,
+    opacity: 0.7,
   },
 });

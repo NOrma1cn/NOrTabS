@@ -1,6 +1,9 @@
 {
   "platforms": ["android"],
   "android": {
-    "modules": ["expo.modules.media3player.ExpoMedia3PlayerModule"]
+    "modules": [
+      "expo.modules.media3player.ExpoMedia3PlayerModule",
+      "expo.modules.media3player.ExpoNativeDownloaderModule"
+    ]
   }
 }

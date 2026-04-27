@@ -50,6 +50,7 @@ fun SubtitleOverlayEngine(
     scale: Float = 1.0f,
     maxWidthPercent: Int = 90,
     position: String = "bottom",
+    fontWeight: Int = 500,
     isAnimating: Boolean = false
 ) {
     // 使用 RN 传入的时间
@@ -58,6 +59,15 @@ fun SubtitleOverlayEngine(
     val configuration = LocalConfiguration.current
     val screenWidthDp = configuration.screenWidthDp.dp
     val maxWidth = (screenWidthDp * (maxWidthPercent / 100f)).coerceIn(200.dp, 360.dp)
+
+    // Font weight mapping
+    val composeFontWeight = when (fontWeight) {
+        300 -> FontWeight.Light
+        400 -> FontWeight.Normal
+        600 -> FontWeight.SemiBold
+        700 -> FontWeight.Bold
+        else -> FontWeight.Medium // Default 500
+    }
 
     // 根据时间查找当前字幕
     val currentSubtitleData = subtitles.find { sub ->
@@ -80,7 +90,7 @@ fun SubtitleOverlayEngine(
 
     // 透明度动画
     val bubbleAlpha by animateFloatAsState(
-        targetValue = if (isAnimating) 0f else if (currentSubtitle.isNotBlank()) 1f else 0f,
+        targetValue = if (isAnimating || !showSubtitle) 0f else if (currentSubtitle.isNotBlank()) 1f else 0f,
         animationSpec = tween(durationMillis = 600, easing = LinearOutSlowInEasing),
         label = "bubbleAlpha"
     )
@@ -91,8 +101,8 @@ fun SubtitleOverlayEngine(
             .background(Color.Transparent),
         contentAlignment = contentAlignment
     ) {
-        // 动画期间直接不渲染，避免不必要的 Compose 计算
-        if (!isAnimating && currentSubtitle.isNotBlank()) {
+        // 动画期间/关闭字幕时直接不渲染，避免不必要的 Compose 计算
+        if (!isAnimating && showSubtitle && currentSubtitle.isNotBlank()) {
             Box(
                 modifier = Modifier
                     .padding(bottom = bottomPadding, top = topPadding, start = 30.dp, end = 30.dp)
@@ -128,7 +138,7 @@ fun SubtitleOverlayEngine(
                             style = TextStyle(
                                 color = Color.White,
                                 fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = composeFontWeight,
                                 lineHeight = 26.sp,
                                 textAlign = TextAlign.Center
                             ),
@@ -173,6 +183,7 @@ class SubtitleOverlayView @JvmOverloads constructor(
     private var _scale: Float = 1.0f
     private var _maxWidthPercent: Int = 90
     private var _position: String = "bottom"
+    private var _fontWeight: Int = 500
     private var _isAnimating: Boolean = false
     private var isInitialized = false
 
@@ -213,8 +224,12 @@ class SubtitleOverlayView @JvmOverloads constructor(
         triggerRecompose()
     }
 
+    fun setFontWeight(weight: Int) {
+        _fontWeight = weight
+        triggerRecompose()
+    }
+
     fun setAnimating(animating: Boolean) {
-        android.util.Log.d("SubtitleOverlay", "setAnimating called: $animating")
         _isAnimating = animating
         triggerRecompose()
     }
@@ -228,8 +243,8 @@ class SubtitleOverlayView @JvmOverloads constructor(
             val to = (sub["to"] as? Number)?.toFloat() ?: 0f
             currentTimeSec in from..to
         }
-        // 动画期间隐藏字幕
-        val newContent = if (_isAnimating) "" else (currentSubtitle?.get("content") as? String ?: "")
+        // 动画期间/关闭字幕时隐藏字幕
+        val newContent = if (_isAnimating || !_showSubtitle) "" else (currentSubtitle?.get("content") as? String ?: "")
         val newShowSubtitle = _showSubtitle
 
         if (newContent != _currentContent || newShowSubtitle != _currentShowSubtitle) {
@@ -286,6 +301,7 @@ class SubtitleOverlayView @JvmOverloads constructor(
             scale = _scale,
             maxWidthPercent = _maxWidthPercent,
             position = _position,
+            fontWeight = _fontWeight,
             isAnimating = _isAnimating
         )
     }

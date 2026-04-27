@@ -1405,7 +1405,6 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({ aid, cid, bgmTagName, bg
               })();
             }
             if (msg.type === 'audio_event') {
-              console.log('[MUSIC_PANEL][audio_event]', msg.payload);
               const name = msg?.payload?.name;
               if (name === 'playing') onPlayingChange && onPlayingChange(true);
               if (name === 'pause' || name === 'ended' || name === 'error') onPlayingChange && onPlayingChange(false);

@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "bilibili-pad Dev",
+    "name": "bilibili-pad",
     "slug": "bilibili-pad",
-    "version": "1.0.0",
+    "version": "0.1.0",
     "orientation": "landscape",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -16,6 +16,8 @@
       "supportsTablet": true
     },
     "android": {
+      "jsEngine": "hermes",
+      "usesCleartextTraffic": true,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"

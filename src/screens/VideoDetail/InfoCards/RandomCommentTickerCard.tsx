@@ -1,6 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Image, StyleSheet, Text, View, Animated, Easing, PanResponder, Linking } from 'react-native';
+import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
+import { Image, StyleSheet, Text, View, Pressable, Linking } from 'react-native';
+import Animated, {
+  Easing,
+  useSharedValue,
+  useAnimatedStyle,
+  withTiming,
+  runOnJS,
+} from 'react-native-reanimated';
+import { GestureDetector, Gesture } from 'react-native-gesture-handler';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { EmojiText } from '../../../components/EmojiText';
+import { colors } from '../../../theme/colors';
 
 type TickerComment = {
   id: number;
@@ -19,48 +29,41 @@ export type SubtitleInfo = {
   subtitle_url: string;
 };
 
-const CARD_HEIGHT = 54;
+const CARD_HEIGHT = 100;
+const SLIDE_TIMING_OPTS = { duration: 400, easing: Easing.bezier(0.25, 0.1, 0.25, 1) };
+const AUTO_PLAY_INTERVAL = 5000; 
 
 interface RandomCommentTickerCardProps {
   comments: TickerComment[];
-  intervalMs?: number;
+  commentsTotal?: number;
   onPress: () => void;
   onPressMusic?: () => void;
   onPressSubtitle?: () => void;
   onActiveChange?: (comment: TickerComment | null) => void;
-  bgmTagName?: string;
-  bgmMusicId?: string;
-  bgmJumpUrl?: string;
+  bgmTag?: { tagName?: string; musicId?: string; jumpUrl?: string };
   subtitles?: SubtitleInfo[];
 }
 
 export const RandomCommentTickerCard: React.FC<RandomCommentTickerCardProps> = ({
   comments,
-  intervalMs = 6000,
+  commentsTotal = 0,
   onPress,
   onPressMusic,
   onPressSubtitle,
-  onActiveChange,
-  bgmTagName,
-  bgmMusicId,
-  bgmJumpUrl,
+  bgmTag,
   subtitles,
 }) => {
-  const [index, setIndex] = useState(0);
-  const [tick, setTick] = useState(0);
-  const opacity = useRef(new Animated.Value(1)).current;
-  const textTranslateY = useRef(new Animated.Value(0)).current;
-  const slideY = useRef(new Animated.Value(0)).current;
-  const onActiveChangeRef = useRef<RandomCommentTickerCardProps['onActiveChange']>(onActiveChange);
   const [page, setPage] = useState(0);
-  const draggingRef = useRef(false);
-  const grantTsRef = useRef(0);
-
-  const hasMusic = !!bgmTagName;
+  const [commentIndex, setCommentIndex] = useState(0);
+  const [width, setWidth] = useState(0);
+  
+  const slideX = useSharedValue(0);
+  const commentOpacity = useSharedValue(1);
+  const autoPlayTimerRef = useRef<NodeJS.Timeout | null>(null);
+  
+  const hasMusic = !!(bgmTag?.tagName);
   const hasSubtitle = Array.isArray(subtitles) && subtitles.length > 0;
 
-  // 计算页面：0=评论, 1=音乐(如果有), 2=字幕(如果有)
-  // 实际页面索引映射
   const pages: Array<'comment' | 'music' | 'subtitle'> = useMemo(() => {
     const p: Array<'comment' | 'music' | 'subtitle'> = ['comment'];
     if (hasMusic) p.push('music');
@@ -69,314 +72,209 @@ export const RandomCommentTickerCard: React.FC<RandomCommentTickerCardProps> = (
   }, [hasMusic, hasSubtitle]);
 
   const pageCount = pages.length;
-  const currentPageType = pages[page] || 'comment';
-
-  // 根据当前页计算 slideY 目标值
-  const getSlideYForPage = (p: number) => -p * CARD_HEIGHT;
-
   const safeComments = useMemo(() => (Array.isArray(comments) ? comments.filter(Boolean) : []), [comments]);
 
-  const active = useMemo(() => {
-    if (!safeComments.length) return null;
-    const i = Math.max(0, Math.min(index, safeComments.length - 1));
-    return safeComments[i];
-  }, [index, safeComments]);
-
+  // 当评论列表变化时重置索引（通过第一条评论的 ID 来检测）
+  const firstCommentId = safeComments[0]?.id;
   useEffect(() => {
-    onActiveChangeRef.current = onActiveChange;
-  }, [onActiveChange]);
+    setCommentIndex(0);
+  }, [firstCommentId]);
 
-  useEffect(() => {
-    const fn = onActiveChangeRef.current;
-    if (typeof fn !== 'function') return;
-    fn(active);
-  }, [active]);
+  const activeComment = safeComments[commentIndex] || null;
 
-  useEffect(() => {
-    if (!safeComments.length) {
-      setIndex(0);
-      return;
-    }
-    setIndex(Math.floor(Math.random() * safeComments.length));
+  // 辅助函数：切换到下一条评论
+  const goToNextComment = useCallback(() => {
+    setCommentIndex((prev) => (prev + 1) % safeComments.length);
   }, [safeComments.length]);
 
+  // 1. 评论自动轮播逻辑
   useEffect(() => {
-    if (!safeComments.length) return;
-    const id = setInterval(() => {
-      setTick((t) => t + 1);
-      setIndex((prev) => {
-        if (safeComments.length <= 1) return prev;
-        let next = prev;
-        let guard = 0;
-        while (next === prev && guard < 10) {
-          next = Math.floor(Math.random() * safeComments.length);
-          guard++;
-        }
-        return next;
-      });
-    }, Math.max(1500, intervalMs));
-    return () => clearInterval(id);
-  }, [intervalMs, safeComments]);
-
-  useEffect(() => {
-    opacity.stopAnimation();
-    textTranslateY.stopAnimation();
-    opacity.setValue(0);
-    textTranslateY.setValue(6);
-    Animated.parallel([
-      Animated.timing(opacity, {
-        toValue: 1,
-        duration: 260,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(textTranslateY, {
-        toValue: 0,
-        duration: 260,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }, [index, opacity, textTranslateY]);
-
-  // 确保 page 在有效范围内
-  useEffect(() => {
-    if (page >= pageCount) setPage(Math.max(0, pageCount - 1));
-  }, [pageCount, page]);
-
-  useEffect(() => {
-    const toValue = getSlideYForPage(page);
-    Animated.timing(slideY, {
-      toValue,
-      duration: 220,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  }, [page, slideY]);
-
-  const panResponder = useMemo(() => {
-    return PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onStartShouldSetPanResponderCapture: () => true,
-      onMoveShouldSetPanResponderCapture: (_, g) => {
-        if (pageCount <= 1) return false;
-        const dy = Math.abs(g.dy);
-        const dx = Math.abs(g.dx);
-        return dy > 10 && dy > dx + 4;
-      },
-      onMoveShouldSetPanResponder: (_, g) => {
-        if (pageCount <= 1) return false;
-        const dy = Math.abs(g.dy);
-        const dx = Math.abs(g.dx);
-        return dy > 14 && dy > dx + 6;
-      },
-      onShouldBlockNativeResponder: () => true,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderGrant: () => {
-        grantTsRef.current = Date.now();
-        draggingRef.current = false;
-        slideY.stopAnimation();
-      },
-      onPanResponderMove: (_, g) => {
-        if (pageCount <= 1) return;
-        if (Math.abs(g.dy) > 10) draggingRef.current = true;
-        const base = getSlideYForPage(page);
-        const minY = getSlideYForPage(pageCount - 1);
-        const next = Math.max(minY, Math.min(0, base + g.dy));
-        slideY.setValue(next);
-      },
-      onPanResponderRelease: (_, g) => {
-        const isTap = !draggingRef.current && Math.abs(g.dx) < 8 && Math.abs(g.dy) < 8;
-        if (isTap) {
-          handlePress();
-          return;
-        }
-
-        if (pageCount <= 1) return;
-
-        // 判断滑动方向
-        const shouldGoNext = g.dy < -12 || g.vy < -0.35;
-        const shouldGoPrev = g.dy > 12 || g.vy > 0.35;
-
-        let newPage = page;
-        if (shouldGoNext && page < pageCount - 1) {
-          newPage = page + 1;
-        } else if (shouldGoPrev && page > 0) {
-          newPage = page - 1;
-        }
-
-        setPage(newPage);
-
-        if (newPage === page) {
-          // 回弹到当前页
-          const toValue = getSlideYForPage(page);
-          Animated.timing(slideY, {
-            toValue,
-            duration: 180,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
-          }).start();
-        }
-
-        setTimeout(() => {
-          draggingRef.current = false;
-        }, 120);
-      },
-      onPanResponderTerminate: () => {
-        setTimeout(() => {
-          draggingRef.current = false;
-        }, 120);
-      },
-    });
-  }, [pageCount, page, slideY]);
-
-  const handlePress = () => {
-    const pageType = pages[page];
-    if (pageType === 'music' && typeof onPressMusic === 'function') {
-      onPressMusic();
-      return;
+    if (pages[page] === 'comment' && safeComments.length > 1) {
+      autoPlayTimerRef.current = setInterval(() => {
+        commentOpacity.value = withTiming(0, { duration: 300 }, (finished) => {
+          if (finished) {
+            runOnJS(goToNextComment)();
+            commentOpacity.value = withTiming(1, { duration: 300 });
+          }
+        });
+      }, AUTO_PLAY_INTERVAL);
     }
-    if (pageType === 'subtitle' && typeof onPressSubtitle === 'function') {
-      onPressSubtitle();
-      return;
+    return () => {
+      if (autoPlayTimerRef.current) clearInterval(autoPlayTimerRef.current);
+    };
+  }, [page, safeComments.length, pages, goToNextComment]);
+
+  // 2. 页面水平切换动画
+  useEffect(() => {
+    if (width > 0) {
+      // 确保 page 索引不越界
+      const safePage = Math.min(page, pageCount - 1);
+      if (safePage !== page) setPage(safePage);
+      
+      slideX.value = withTiming(-safePage * width, SLIDE_TIMING_OPTS);
+      commentOpacity.value = 1; 
     }
-    onPress();
-  };
+  }, [page, width, pageCount]);
 
-  // 字幕信息
-  const subtitleLanguages = useMemo(() => {
-    if (!subtitles || subtitles.length === 0) return '';
-    return subtitles.map(s => s.lan_doc).join('、');
-  }, [subtitles]);
+  const handlePress = useCallback(() => {
+    const type = pages[page];
+    if (type === 'music') {
+      if (bgmTag?.jumpUrl) Linking.openURL(bgmTag.jumpUrl).catch(() => {});
+      onPressMusic?.();
+    } else if (type === 'subtitle') {
+      onPressSubtitle?.();
+    } else {
+      onPress();
+    }
+  }, [pages, page, bgmTag, onPress, onPressMusic, onPressSubtitle]);
 
-  // 计算各层透明度
-  const getLayerOpacity = (targetPage: number) => {
-    return slideY.interpolate({
-      inputRange: [getSlideYForPage(targetPage + 0.5), getSlideYForPage(targetPage), getSlideYForPage(targetPage - 0.5)],
-      outputRange: [0, 1, 0],
-      extrapolate: 'clamp',
+  const onPageChange = useCallback((dir: 'next' | 'prev') => {
+    setPage((prev) => {
+      if (dir === 'next') return (prev + 1) % pageCount;
+      return (prev - 1 + pageCount) % pageCount;
     });
-  };
+  }, [pageCount]);
 
-  const commentIndex = pages.indexOf('comment');
-  const musicIndex = pages.indexOf('music');
-  const subtitleIndex = pages.indexOf('subtitle');
+  const panGesture = Gesture.Pan()
+    .enabled(pageCount > 1)
+    .activeOffsetX([-20, 20])
+    .onEnd((e) => {
+      if (e.translationX < -50) {
+        runOnJS(onPageChange)('next');
+      } else if (e.translationX > 50) {
+        runOnJS(onPageChange)('prev');
+      }
+    });
 
-  return (
-    <View style={styles.card} {...panResponder.panHandlers}>
-      {/* 背景层 */}
-      {commentIndex >= 0 && (
-        <Animated.View pointerEvents="none" style={[styles.bgLayer, styles.bgLayerComment, { opacity: getLayerOpacity(commentIndex) }]} />
-      )}
-      {musicIndex >= 0 && (
-        <Animated.View pointerEvents="none" style={[styles.bgLayer, styles.bgLayerMusic, { opacity: getLayerOpacity(musicIndex) }]} />
-      )}
-      {subtitleIndex >= 0 && (
-        <Animated.View pointerEvents="none" style={[styles.bgLayer, styles.bgLayerSubtitle, { opacity: getLayerOpacity(subtitleIndex) }]} />
-      )}
+  const sliderStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: slideX.value }],
+  }));
 
-      <View style={styles.row}>
-        <View style={styles.avatarWrap}>
-          {/* 评论头像 */}
-          {commentIndex >= 0 && (
-            <Animated.View style={[styles.avatarLayer, { opacity: getLayerOpacity(commentIndex) }]}>
-              {active?.avatar ? (
-                <Image
-                  source={{ uri: active.avatar }}
-                  style={styles.avatar}
-                  resizeMode="cover"
-                />
-              ) : (
-                <View style={styles.avatarPlaceholder}>
-                  <Text style={styles.avatarPlaceholderText}>评</Text>
-                </View>
-              )}
-            </Animated.View>
-          )}
+  const commentContentStyle = useAnimatedStyle(() => ({
+    opacity: commentOpacity.value,
+  }));
 
-          {/* 音乐头像 */}
-          {musicIndex >= 0 && (
-            <Animated.View style={[styles.avatarLayer, { opacity: getLayerOpacity(musicIndex) }]}>
-              <View style={[styles.avatarPlaceholder, styles.musicAvatarPlaceholder]}>
-                <Text style={styles.musicAvatarText}>音</Text>
-              </View>
-            </Animated.View>
-          )}
+  const currentLabel = useMemo(() => {
+    const type = pages[page] || 'comment';
+    if (type === 'music') {
+      const cleanedName = bgmTag?.tagName?.replace(/^发现\s*/, '').replace(/[《》]/g, '') || '背景音乐';
+      return `发现 ${cleanedName}`;
+    }
+    if (type === 'subtitle') return 'CC 字幕';
+    return `评论 ${formatCount(commentsTotal)}`;
+  }, [pages, page, commentsTotal, bgmTag?.tagName]);
 
-          {/* 字幕头像 */}
-          {subtitleIndex >= 0 && (
-            <Animated.View style={[styles.avatarLayer, { opacity: getLayerOpacity(subtitleIndex) }]}>
-              <View style={[styles.avatarPlaceholder, styles.subtitleAvatarPlaceholder]}>
-                <Text style={styles.subtitleAvatarText}>字</Text>
-              </View>
-            </Animated.View>
-          )}
-        </View>
+  const renderCommentPage = () => {
+    const hasComments = safeComments.length > 0;
+    const displayMessage = hasComments
+      ? activeComment?.message
+      : (commentsTotal > 0 ? '评论加载中...' : '期待你的评论...');
 
-        <View style={styles.contentArea}>
-          <Animated.View style={[styles.pages, { transform: [{ translateY: slideY }] }]}>
-            {/* 评论页 */}
-            <View style={styles.page}>
-              <Animated.View style={[styles.textGroup, { opacity, transform: [{ translateY: textTranslateY }] }]}>
-                <View style={styles.metaLine}>
-                  <View style={[styles.typeDot, { backgroundColor: '#fb7299' }]} />
-                  <Text style={styles.metaText}>热评</Text>
-                  <Text style={styles.metaTextSub}>{active ? `· ${formatCount(active.like)} 赞` : '· 暂无评论'}</Text>
-                </View>
-                <EmojiText
-                  text={active ? `"${active.message}"` : '暂时还没有评论'}
-                  textStyle={styles.mainLine}
-                  numberOfLines={1}
-                  emojiMap={active?.emojiMap}
-                />
-              </Animated.View>
+    return (
+      <View style={[styles.page, { width: width || 300 }]}>
+        <Animated.View style={[styles.commentInner, commentContentStyle]}>
+          <View style={styles.commentHeader}>
+            <View style={styles.authorContainer}>
+              <Image
+                source={{ uri: activeComment?.avatar || 'https://i0.hdslb.com/bfs/face/member/noface.jpg' }}
+                style={styles.authorAvatar}
+              />
+              <Text style={styles.authorName} numberOfLines={1}>{activeComment?.uname || '游客'}</Text>
             </View>
-
-            {/* 音乐页 */}
-            {hasMusic && (
-              <View style={styles.page}>
-                <View style={styles.textGroup}>
-                  <View style={styles.metaLine}>
-                    <View style={[styles.typeDot, { backgroundColor: '#4e9cff' }]} />
-                    <Text style={styles.metaText}>听歌识曲</Text>
-                    {!!bgmMusicId && <Text style={styles.metaTextSub} numberOfLines={1}>{`· ${bgmMusicId}`}</Text>}
-                  </View>
-                  <Text style={styles.mainLine} numberOfLines={1}>
-                    {bgmTagName || '未识别到背景音乐'}
-                  </Text>
-                </View>
-              </View>
-            )}
-
-            {/* 字幕页 */}
-            {hasSubtitle && (
-              <View style={styles.page}>
-                <View style={styles.textGroup}>
-                  <View style={styles.metaLine}>
-                    <View style={[styles.typeDot, { backgroundColor: '#10b981' }]} />
-                    <Text style={styles.metaText}>CC 字幕</Text>
-                    <Text style={styles.metaTextSub} numberOfLines={1}>{`· ${subtitles!.length} 种语言`}</Text>
-                  </View>
-                  <Text style={styles.mainLine} numberOfLines={1}>
-                    {subtitleLanguages}
-                  </Text>
-                </View>
-              </View>
-            )}
-          </Animated.View>
-        </View>
-
-        {pageCount > 1 ? (
-          <View style={styles.levelDots}>
-            {pages.map((_, i) => (
-              <View key={i} style={[styles.levelDot, page === i && styles.levelDotActive]} />
-            ))}
+            <View style={styles.metaContainer}>
+              <MaterialCommunityIcons name="thumb-up-outline" size={12} color={colors.textSecondary} />
+              <Text style={styles.metaText}>{formatCount(activeComment?.like || 0)}</Text>
+            </View>
           </View>
-        ) : (
-          <View style={styles.levelDotsSpacer} />
-        )}
+          <View style={styles.commentBody}>
+            <EmojiText
+              text={displayMessage || '期待你的评论...'}
+              textStyle={styles.messageText}
+              numberOfLines={2}
+              emojiMap={hasComments ? activeComment?.emojiMap : undefined}
+            />
+          </View>
+        </Animated.View>
+        <View style={styles.chipContainer}>
+           <Text style={styles.chipText}>
+             {hasComments ? `热门评论 · ${commentIndex + 1}/${safeComments.length}` : '热门评论'}
+           </Text>
+        </View>
+      </View>
+    );
+  };
+
+  const renderMusicPage = () => (
+    <View style={[styles.page, { width: width || 300 }]}>
+      <View style={styles.mediaRow}>
+        <View style={[styles.mediaIconBox, { backgroundColor: 'rgba(255, 64, 129, 0.1)' }]}>
+          <MaterialCommunityIcons name="music-note" size={24} color="#FF4081" />
+        </View>
+        <View style={styles.mediaContent}>
+          <Text style={styles.mediaTitle} numberOfLines={1}>
+            {bgmTag?.tagName?.replace(/^发现\s*/, '').replace(/[《》]/g, '')}
+          </Text>
+          <Text style={styles.mediaSubtitle}>背景音乐已识别</Text>
+        </View>
+        <MaterialCommunityIcons name="chevron-right" size={20} color={colors.textSecondary} />
       </View>
     </View>
+  );
+
+  const renderSubtitlePage = () => (
+    <View style={[styles.page, { width: width || 300 }]}>
+      <View style={styles.mediaRow}>
+        <View style={[styles.mediaIconBox, { backgroundColor: 'rgba(78, 156, 255, 0.1)' }]}>
+          <MaterialCommunityIcons name="closed-caption" size={24} color="#4e9cff" />
+        </View>
+        <View style={styles.mediaContent}>
+          <Text style={styles.mediaTitle} numberOfLines={1}>
+            {subtitles?.map(s => s.lan_doc).join(' · ')}
+          </Text>
+          <Text style={styles.mediaSubtitle}>智能识别字幕 ({subtitles?.length})</Text>
+        </View>
+        <MaterialCommunityIcons name="chevron-right" size={20} color={colors.textSecondary} />
+      </View>
+    </View>
+  );
+
+  return (
+    <GestureDetector gesture={panGesture}>
+      <View 
+        style={styles.outerContainer} 
+        onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      >
+        <View style={styles.legendContainer}>
+          <Text style={styles.legendText} numberOfLines={1}>{currentLabel}</Text>
+        </View>
+
+        <Pressable 
+          onPress={handlePress} 
+          style={styles.cardContainer}
+          android_ripple={{ color: 'rgba(255, 255, 255, 0.08)' }}
+        >
+          <Animated.View style={[styles.slider, sliderStyle, { width: (width || 300) * pageCount, flexDirection: 'row' }]}>
+            {pages.map((type) => {
+              if (type === 'comment') return <View key="comment">{renderCommentPage()}</View>;
+              if (type === 'music') return <View key="music">{renderMusicPage()}</View>;
+              if (type === 'subtitle') return <View key="subtitle">{renderSubtitlePage()}</View>;
+              return null;
+            })}
+          </Animated.View>
+
+          {pageCount > 1 && (
+            <View style={styles.cornerIndicators}>
+              {pages.map((_, i) => (
+                <View 
+                  key={i} 
+                  style={[styles.cDot, page === i && styles.cDotActive]} 
+                />
+              ))}
+            </View>
+          )}
+        </Pressable>
+      </View>
+    </GestureDetector>
   );
 };
 
@@ -388,143 +286,29 @@ function formatCount(num: number): string {
 }
 
 const styles = StyleSheet.create({
-  card: {
-    width: '100%',
-    height: CARD_HEIGHT,
-    borderRadius: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(255,255,255,0.08)',
-    borderBottomColor: 'rgba(255,255,255,0.08)',
-    overflow: 'hidden',
-    justifyContent: 'center',
-  },
-  bgLayer: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-  },
-  bgLayerComment: {
-    backgroundColor: '#0a0a0a',
-  },
-  bgLayerMusic: {
-    backgroundColor: '#08121f',
-  },
-  bgLayerSubtitle: {
-    backgroundColor: '#051210',
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingRight: 10,
-    gap: 12,
-  },
-  avatarWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: 6,
-    backgroundColor: '#222',
-    overflow: 'hidden',
-    opacity: 0.8,
-  },
-  avatarLayer: {
-    ...StyleSheet.absoluteFillObject,
-  },
-  avatar: {
-    width: '100%',
-    height: '100%',
-  },
-  avatarPlaceholder: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarPlaceholderText: {
-    fontSize: 12,
-    color: '#666',
-    fontWeight: '600',
-  },
-  musicAvatarPlaceholder: {
-    backgroundColor: 'rgba(78, 156, 255, 0.18)',
-  },
-  musicAvatarText: {
-    fontSize: 12,
-    color: '#4e9cff',
-    fontWeight: '700',
-  },
-  subtitleAvatarPlaceholder: {
-    backgroundColor: 'rgba(16, 185, 129, 0.18)',
-  },
-  subtitleAvatarText: {
-    fontSize: 12,
-    color: '#10b981',
-    fontWeight: '700',
-  },
-  textGroup: {
-    flex: 1,
-    minWidth: 0,
-  },
-  contentArea: {
-    flex: 1,
-    minWidth: 0,
-    height: CARD_HEIGHT,
-    overflow: 'hidden',
-  },
-  pages: {
-    width: '100%',
-  },
-  page: {
-    height: CARD_HEIGHT,
-    justifyContent: 'flex-start',
-    paddingTop: 4,
-  },
-  levelDots: {
-    width: 10,
-    height: CARD_HEIGHT,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    opacity: 0.75,
-  },
-  levelDotsSpacer: {
-    width: 10,
-    height: CARD_HEIGHT,
-  },
-  levelDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-  },
-  levelDotActive: {
-    backgroundColor: 'rgba(255,255,255,0.65)',
-  },
-  metaLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 2,
-  },
-  typeDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-  },
-  metaText: {
-    fontSize: 10,
-    color: '#555',
-  },
-  metaTextSub: {
-    fontSize: 10,
-    color: '#555',
-    opacity: 0.5,
-  },
-  mainLine: {
-    fontSize: 13,
-    color: '#d0d0d0',
-    lineHeight: 18,
-  },
+  outerContainer: { width: '100%', paddingTop: 10, position: 'relative' },
+  legendContainer: { position: 'absolute', top: 0, left: 16, zIndex: 10, backgroundColor: colors.background, paddingHorizontal: 8 },
+  legendText: { fontSize: 10, fontWeight: '600', color: colors.textSecondary, letterSpacing: 0.3 },
+  cardContainer: { height: CARD_HEIGHT, width: '100%', borderRadius: 12, backgroundColor: 'rgba(255, 255, 255, 0.02)', overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.08)' },
+  slider: { height: CARD_HEIGHT },
+  page: { height: CARD_HEIGHT, padding: 14, justifyContent: 'space-between' },
+  commentInner: { flex: 1 },
+  commentHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  authorContainer: { flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 10 },
+  authorAvatar: { width: 20, height: 20, borderRadius: 10, marginRight: 8, backgroundColor: 'rgba(255,255,255,0.1)' },
+  authorName: { fontSize: 12, color: colors.textSecondary, fontWeight: '500' },
+  metaContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.05)', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, gap: 4 },
+  metaText: { fontSize: 11, color: colors.textSecondary, fontWeight: '500' },
+  commentBody: { flex: 1, justifyContent: 'center', marginTop: 2, marginBottom: 2 },
+  messageText: { fontSize: 14, lineHeight: 20, color: 'rgba(255, 255, 255, 0.92)', fontWeight: '400' },
+  chipContainer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  chipText: { fontSize: 10, color: 'rgba(255, 255, 255, 0.4)', fontWeight: '600', letterSpacing: 0.5, backgroundColor: 'rgba(255,255,255,0.06)', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },
+  mediaRow: { flex: 1, flexDirection: 'row', alignItems: 'center' },
+  mediaIconBox: { width: 48, height: 48, borderRadius: 12, justifyContent: 'center', alignItems: 'center', marginRight: 14 },
+  mediaContent: { flex: 1, justifyContent: 'center' },
+  mediaTitle: { fontSize: 15, fontWeight: '600', color: colors.textPrimary, marginBottom: 4 },
+  mediaSubtitle: { fontSize: 12, color: colors.textSecondary },
+  cornerIndicators: { position: 'absolute', bottom: 12, right: 14, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  cDot: { width: 3, height: 3, borderRadius: 1.5, backgroundColor: 'rgba(255,255,255,0.15)' },
+  cDotActive: { backgroundColor: colors.accent, width: 8, height: 3, borderRadius: 2 },
 });

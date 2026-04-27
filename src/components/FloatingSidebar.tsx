@@ -1,20 +1,26 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, StyleSheet, Pressable, Image } from 'react-native';
+import { View, StyleSheet, Pressable } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import Animated, {
   Easing,
   interpolate,
+  interpolateColor,
   useAnimatedStyle,
   useSharedValue,
   withSequence,
   withSpring,
   withTiming,
+  Extrapolation,
+  type SharedValue,
 } from 'react-native-reanimated';
 import { useReducedMotionFlag } from '../utils/motion';
+import { useResponsive } from '../utils/responsive';
+import SmartImage from '@components/SmartImage';
 
 export type FloatingTarget =
   | 'home'
   | 'search'
+  | 'music'
   | 'dev'
   | 'download'
   | 'dynamic'
@@ -26,21 +32,97 @@ interface FloatingSidebarProps {
   onNavigate: (target: FloatingTarget) => void;
   onToggleMode?: (nextMode: 'main' | 'user') => FloatingTarget;
   activeTarget?: FloatingTarget;
-  theme?: 'dark' | 'light';
+  theme?: 'dark' | 'amoled';
   loggedIn?: boolean;
+  userFace?: string;
   offline?: boolean;
 }
 
-/**
- * Sidebar with two-mode switch (main vs user). Keeps previous toggle experience,
- * but ensures disabled items不可点击，未登录默认跳设置页，账户入口也在设置。
- */
-// 按钮间距和尺寸常量
-const ITEM_SIZE = 50; // navItem 高度
-const ITEM_GAP = 12; // menuGroup gap
-const INDICATOR_SIZE = 44; // 指示器尺寸
-const MAIN_TARGETS: FloatingTarget[] = ['home', 'search', 'dev', 'download'];
+const MAIN_TARGETS: FloatingTarget[] = ['home', 'search', 'dev', 'download', 'music'];
 const USER_TARGETS: FloatingTarget[] = ['dynamic', 'favorites', 'history', 'settings'];
+
+const PINK = '#FB7299';
+const BLUE = '#00AEEC';
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+const SidebarItem: React.FC<{
+  icon: string;
+  active?: boolean;
+  disabled?: boolean;
+  onPress?: () => void;
+  index: number;
+  anim: SharedValue<number>;
+  mode: 'main' | 'user';
+  inactiveIcon: string;
+  reduceMotion: boolean;
+  itemSize: number;
+  itemGap: number;
+  indicatorSize: number;
+}> = ({ 
+  icon, active, disabled, onPress, index, anim, mode, inactiveIcon, reduceMotion,
+  itemSize, itemGap, indicatorSize 
+}) => {
+  const style = useAnimatedStyle(() => {
+    if (reduceMotion) {
+      return {
+        opacity: mode === 'main' ? (anim.value < 0.5 ? 1 : 0) : (anim.value > 0.5 ? 1 : 0),
+        transform: [{ translateX: 0 }],
+      };
+    }
+
+    const delay = index * 0.08;
+    
+    if (mode === 'main') {
+      const start = delay;
+      const end = start + 0.4;
+      
+      const opacity = interpolate(anim.value, [start, end], [1, 0], Extrapolation.CLAMP);
+      const translateX = interpolate(anim.value, [start, end], [0, -30], Extrapolation.CLAMP);
+      const scale = interpolate(anim.value, [start, end], [1, 0.8], Extrapolation.CLAMP);
+
+      return {
+        opacity,
+        transform: [{ translateX }, { scale }],
+      };
+    } else {
+      const start = 0.3 + delay;
+      const end = start + 0.4;
+      
+      const opacity = interpolate(anim.value, [start, end], [0, 1], Extrapolation.CLAMP);
+      const translateX = interpolate(anim.value, [start, end], [30, 0], Extrapolation.CLAMP);
+      const scale = interpolate(anim.value, [start, end], [0.8, 1], Extrapolation.CLAMP);
+
+      return {
+        opacity,
+        transform: [{ translateX }, { scale }],
+      };
+    }
+  });
+
+  return (
+    <Animated.View style={[
+      { width: itemSize, height: itemSize, justifyContent: 'center', alignItems: 'center' }, 
+      style
+    ]}>
+      <AnimatedPressable
+        onPress={onPress}
+        disabled={!!disabled}
+        android_ripple={{ color: 'rgba(0,0,0,0.06)', borderless: true }}
+        style={[
+          { width: indicatorSize, height: indicatorSize, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+          disabled && styles.navLinkDisabled
+        ]}
+      >
+        <MaterialCommunityIcons 
+          name={icon as any} 
+          size={itemSize * 0.44} 
+          color={disabled ? '#555555' : active ? '#fff' : inactiveIcon} 
+        />
+      </AnimatedPressable>
+    </Animated.View>
+  );
+};
 
 export const FloatingSidebar: React.FC<FloatingSidebarProps> = ({
   onNavigate,
@@ -48,16 +130,23 @@ export const FloatingSidebar: React.FC<FloatingSidebarProps> = ({
   activeTarget = 'home',
   theme = 'dark',
   loggedIn = false,
+  userFace,
   offline = false,
 }) => {
+  const { moderateScale } = useResponsive();
   const reduceMotion = useReducedMotionFlag();
-  const isDark = theme === 'dark';
+  const isDark = theme === 'dark' || theme === 'amoled';
   const inactiveIcon = isDark ? '#AAAAAA' : '#757575';
+
+  // Ultra-compact constants for small tablets
+  const SIDEBAR_WIDTH = moderateScale(68, 0.15); // Reduced from 80
+  const ITEM_SIZE = moderateScale(44, 0.2); // Reduced from 50
+  const ITEM_GAP = moderateScale(8, 0.15); // Reduced from 12
+  const INDICATOR_SIZE = moderateScale(38, 0.2); // Reduced from 44
 
   const [userMode, setUserMode] = useState(USER_TARGETS.includes(activeTarget));
   const anim = useSharedValue(USER_TARGETS.includes(activeTarget) ? 1 : 0);
 
-  // 计算当前 target 在其组内的索引
   const getIndexInGroup = useCallback((target: FloatingTarget) => {
     if (MAIN_TARGETS.includes(target)) {
       const idx = MAIN_TARGETS.indexOf(target);
@@ -67,15 +156,11 @@ export const FloatingSidebar: React.FC<FloatingSidebarProps> = ({
     return j >= 0 ? j : 0;
   }, []);
 
-  // 指示器位置动画值
   const indicatorIndex = useSharedValue(getIndexInGroup(activeTarget));
   const prevIndex = useSharedValue(getIndexInGroup(activeTarget));
-
-  // 拉伸动画值 (0 = 无拉伸, 1 = 最大拉伸)
   const stretchProgress = useSharedValue(0);
-  // 拉伸方向 (1 = 向下, -1 = 向上)
   const stretchDirection = useSharedValue(0);
-  // 统一处理模式切换与指示器动画，避免相互覆盖导致拉伸动画丢失
+
   useEffect(() => {
     const availableTargets = [...MAIN_TARGETS, ...USER_TARGETS];
     const fallback = availableTargets[0] || 'home';
@@ -88,7 +173,7 @@ export const FloatingSidebar: React.FC<FloatingSidebarProps> = ({
       anim.value = nextUserMode ? 1 : 0;
     } else {
       anim.value = withTiming(nextUserMode ? 1 : 0, {
-        duration: 220,
+        duration: 400,
         easing: Easing.bezier(0.4, 0, 0.2, 1),
       });
     }
@@ -128,19 +213,20 @@ export const FloatingSidebar: React.FC<FloatingSidebarProps> = ({
     prevIndex.value = newIndex;
   }, [activeTarget, anim, getIndexInGroup, indicatorIndex, prevIndex, reduceMotion, stretchDirection, stretchProgress]);
 
-  // 指示器动画样式
   const indicatorStyle = useAnimatedStyle(() => {
     const baseY = indicatorIndex.value * (ITEM_SIZE + ITEM_GAP) + (ITEM_SIZE - INDICATOR_SIZE) / 2;
-
-    // 拉伸效果：根据方向在移动方向上拉长
-    const stretchAmount = stretchProgress.value * 16; // 最大拉伸 16px
-    const scaleY = 1 + stretchProgress.value * 0.35; // 垂直拉伸
-    const scaleX = 1 - stretchProgress.value * 0.08; // 水平略微收缩
-
-    // 拉伸时的位置补偿
+    const stretchAmount = stretchProgress.value * 16;
+    const scaleY = 1 + stretchProgress.value * 0.35;
+    const scaleX = 1 - stretchProgress.value * 0.08;
     const stretchOffset = stretchDirection.value * stretchAmount * 0.5;
+    
+    const backgroundColor = interpolateColor(anim.value, [0, 1], [PINK, BLUE]);
 
     return {
+      backgroundColor,
+      width: INDICATOR_SIZE,
+      height: INDICATOR_SIZE,
+      left: (SIDEBAR_WIDTH - INDICATOR_SIZE) / 2,
       transform: [
         { translateY: baseY + stretchOffset },
         { scaleY },
@@ -149,49 +235,22 @@ export const FloatingSidebar: React.FC<FloatingSidebarProps> = ({
     };
   });
 
-  const mainStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(anim.value, [0, 0.5, 1], [1, 0.2, 0]),
-    transform: [
-      { translateY: interpolate(anim.value, [0, 1], [0, reduceMotion ? 0 : -16]) },
-      { scale: interpolate(anim.value, [0, 1], [1, reduceMotion ? 1 : 0.94]) },
-    ],
-    position: 'absolute' as const,
+  const mainWrapperStyle = useAnimatedStyle(() => ({
+    position: 'absolute',
     width: '100%',
-    alignItems: 'center' as const,
+    alignItems: 'center',
   }));
 
-  const userStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(anim.value, [0, 0.5, 1], [0, 0.2, 1]),
-    transform: [
-      { translateY: interpolate(anim.value, [0, 1], [reduceMotion ? 0 : 16, 0]) },
-      { scale: interpolate(anim.value, [0, 1], [reduceMotion ? 1 : 0.94, 1]) },
-    ],
-    position: 'absolute' as const,
+  const userWrapperStyle = useAnimatedStyle(() => ({
+    position: 'absolute',
     width: '100%',
-    alignItems: 'center' as const,
+    alignItems: 'center',
   }));
-
-  const MenuButton: React.FC<{
-    icon: string;
-    active?: boolean;
-    disabled?: boolean;
-    onPress?: () => void;
-  }> = ({ icon, active, disabled, onPress }) => (
-    <View style={styles.navItem}>
-      <Pressable
-        onPress={onPress}
-        disabled={!!disabled}
-        android_ripple={{ color: 'rgba(0,0,0,0.06)', borderless: true }}
-        style={[styles.navLink, disabled && styles.navLinkDisabled]}
-      >
-        <MaterialCommunityIcons name={icon as any} size={22} color={disabled ? '#555555' : active ? '#fff' : inactiveIcon} />
-      </Pressable>
-    </View>
-  );
 
   const iconMap: Record<FloatingTarget, string> = {
     home: 'home-variant',
     search: 'magnify',
+    music: 'music',
     dev: 'flask-outline',
     download: 'download',
     dynamic: 'rss',
@@ -201,40 +260,57 @@ export const FloatingSidebar: React.FC<FloatingSidebarProps> = ({
   };
 
   return (
-    <View style={styles.sidebarFloat}>
+    <View style={[styles.sidebarFloat, { width: SIDEBAR_WIDTH }]}>
       <View style={styles.viewport}>
-        <Animated.View style={mainStyle} pointerEvents={userMode ? 'none' : 'auto'}>
-          <View style={styles.menuGroup}>
-            {/* Main 模式指示器 */}
-            <Animated.View style={[styles.indicator, indicatorStyle]} pointerEvents="none" />
-            {MAIN_TARGETS.map((t) => {
+        {/* Global Indicator - Layer 0 (Background) */}
+        <Animated.View style={[styles.indicator, indicatorStyle]} pointerEvents="none" />
+
+        {/* Main Mode Group - Layer 1 (Icons) */}
+        <Animated.View style={[mainWrapperStyle, styles.layerAbove]} pointerEvents={userMode ? 'none' : 'auto'}>
+          <View style={[styles.menuGroup, { gap: ITEM_GAP }]}>
+            {MAIN_TARGETS.map((t, idx) => {
               const disabled = offline && t !== 'download' && t !== 'dev';
               return (
-                <MenuButton
+                <SidebarItem
                   key={t}
+                  index={idx}
+                  anim={anim}
+                  mode="main"
                   icon={iconMap[t]}
                   active={activeTarget === t}
                   disabled={disabled}
                   onPress={() => (!disabled ? onNavigate(t) : undefined)}
+                  inactiveIcon={inactiveIcon}
+                  reduceMotion={reduceMotion}
+                  itemSize={ITEM_SIZE}
+                  itemGap={ITEM_GAP}
+                  indicatorSize={INDICATOR_SIZE}
                 />
               );
             })}
           </View>
         </Animated.View>
 
-        <Animated.View style={userStyle} pointerEvents={userMode ? 'auto' : 'none'}>
-          <View style={styles.menuGroup}>
-            {/* User 模式指示器 */}
-            <Animated.View style={[styles.indicator, indicatorStyle]} pointerEvents="none" />
-            {USER_TARGETS.map((t) => {
+        {/* User Mode Group - Layer 1 (Icons) */}
+        <Animated.View style={[userWrapperStyle, styles.layerAbove]} pointerEvents={userMode ? 'auto' : 'none'}>
+          <View style={[styles.menuGroup, { gap: ITEM_GAP }]}>
+            {USER_TARGETS.map((t, idx) => {
               const disabled = (offline && t !== 'settings') || (t !== 'settings' && !loggedIn);
               return (
-                <MenuButton
+                <SidebarItem
                   key={t}
+                  index={idx}
+                  anim={anim}
+                  mode="user"
                   icon={iconMap[t]}
                   active={activeTarget === t}
                   disabled={disabled}
                   onPress={() => (!disabled ? onNavigate(t) : undefined)}
+                  inactiveIcon={inactiveIcon}
+                  reduceMotion={reduceMotion}
+                  itemSize={ITEM_SIZE}
+                  itemGap={ITEM_GAP}
+                  indicatorSize={INDICATOR_SIZE}
                 />
               );
             })}
@@ -266,7 +342,11 @@ export const FloatingSidebar: React.FC<FloatingSidebarProps> = ({
           }}
         >
           <View style={[styles.avatarWrap, userMode && styles.avatarWrapActive]}>
-            <Image source={{ uri: 'https://i0.hdslb.com/bfs/face/member/noface.jpg' }} style={styles.avatar} />
+            <SmartImage 
+              uri={loggedIn ? userFace : undefined} 
+              variant="avatar"
+              style={[styles.avatar, { width: moderateScale(38, 0.2), height: moderateScale(38, 0.2), borderRadius: 10 }]} 
+            />
           </View>
         </Pressable>
       </View>
@@ -276,7 +356,7 @@ export const FloatingSidebar: React.FC<FloatingSidebarProps> = ({
 
 const styles = StyleSheet.create({
   sidebarFloat: {
-    width: 80,
+    // width handled inline
     height: '90%',
     backgroundColor: '#141416',
     borderRadius: 18,
@@ -296,35 +376,18 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'flex-start',
+    position: 'relative',
   },
   indicator: {
     position: 'absolute',
-    width: 44,
-    height: 44,
     borderRadius: 12,
-    backgroundColor: '#FB7299',
-    alignSelf: 'center',
-    left: (50 - 44) / 2,
+    zIndex: 0, 
+  },
+  layerAbove: {
+    zIndex: 10,
   },
   menuGroup: {
-    gap: 12,
     alignItems: 'center',
-    position: 'relative',
-  },
-  navItem: {
-    width: 50,
-    height: 50,
-    justifyContent: 'center',
-    alignItems: 'center',
-    position: 'relative',
-  },
-  navLink: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'transparent',
   },
   navLinkDisabled: {
     opacity: 0.35,
@@ -343,14 +406,13 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   avatarWrapActive: {
-    borderColor: '#FB7299',
-    backgroundColor: 'rgba(251,114,153,0.12)',
+    borderColor: BLUE,
+    backgroundColor: 'rgba(0, 174, 236, 0.12)',
   },
   avatar: {
-    width: 48,
-    height: 48,
     borderRadius: 12,
     borderWidth: 2,
     borderColor: '#202020',
   },
 });
+

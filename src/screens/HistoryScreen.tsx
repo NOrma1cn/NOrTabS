@@ -7,6 +7,7 @@ import { fetchHistory, deleteHistoryItem } from '../api/bilibili';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/RootNavigator';
+import { useGlobalPlayerActions } from '../context/GlobalPlayerContext';
 import type { VideoCard } from '../types/video';
 
 interface HistoryItemVM {
@@ -208,6 +209,7 @@ const SectionHeader = React.memo(function SectionHeader({ title }: { title: stri
 
 export default function HistoryScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { openVideo } = useGlobalPlayerActions();
   const { width } = useWindowDimensions();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -274,7 +276,7 @@ export default function HistoryScreen() {
         duration: item.duration,
         publishDate: String(item.viewAt),
       };
-      navigation.navigate('VideoDetail', { video });
+      openVideo(video);
     } else if (item.business === 'pgc' && item.epid) {
       navigation.navigate('BangumiDetail', { ep_id: item.epid });
     } else if (item.business === 'live' && item.oid) {

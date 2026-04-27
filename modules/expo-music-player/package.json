@@ -1,0 +1,14 @@
+{
+  "name": "expo-music-player",
+  "version": "1.0.0",
+  "main": "index.tsx",
+  "types": "index.tsx",
+  "description": "Expo module for native music player with Jetpack Compose UI",
+  "author": "NOrTabs",
+  "license": "MIT",
+  "peerDependencies": {
+    "expo": "*",
+    "react": "*",
+    "react-native": "*"
+  }
+}

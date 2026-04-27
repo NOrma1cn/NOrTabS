@@ -1,95 +1,90 @@
-# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
-
-# dependencies
+# Dependencies
 node_modules/
 
-# Expo
+# Expo / Metro
 .expo/
 dist/
 web-build/
 expo-env.d.ts
-
-# Native
-.kotlin/
-*.orig.*
-*.jks
-*.p8
-*.p12
-*.key
-*.mobileprovision
-
-# Metro
 .metro-health-check*
 
-# debug
+# Native build output
+/ios/
+/android/
+.kotlin/
+**/.cxx/
+**/.gradle/
+**/.kotlin/
+**/build/
+**/captures/
+**/*.apk
+**/*.aab
+**/*.apks
+**/*.hprof
+**/local.properties
+
+# Credentials and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
+
+# Logs, crash dumps and diagnostics
+*.log
 npm-debug.*
 yarn-debug.*
 yarn-error.*
+terminal-log.txt
+crash*.txt
+tomb*.txt
+tombstone*.txt
+tmp_uidump*.xml
+tmp_screen*.*
 
-# macOS
-.DS_Store
-*.pem
+# Temporary and backup files
+*.tmp
+*.temp
+*.bak
+*.backup
+*.backup.*
+*.old
+*.old.*
+*.retro_*
+*.orig.*
+*_temp.txt
+tmp_*
+tmpclaude-*
+noop.txt
+nul
+warm.js
+warm.js.map
+create_patch.ps1
+grab-shader.js
+*_ref.jpg
+ui_drafts/
 
-# local env files
-.env*.local
-.env
-
-# typescript
+# TypeScript
 *.tsbuildinfo
 
-# generated native folders
-/ios
-/android
-
-# IDE & Editor
+# Editor and OS files
+.DS_Store
+Thumbs.db
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
 
-# AI assistants
+# Local assistant state
 .claude/
+.gemini/
 .kiro/
 .claudecodeignore
-tmpclaude-*
 CLAUDE.md
 AGENTS.md
-
-# Temp files
-*.log
-terminal-log.txt
-noop.txt
-nul
-*_temp.txt
-
-# Test files (optional, remove if you want to track)
-TestPad.tsx
-test-*.js
-
-# Assets (if binary/large files not needed in repo)
-assets/
-
-# Android build artifacts (if you keep /android)
-android/.gradle/
-android/.kotlin/
-android/build/
-android/app/build/
-android/local.properties
-
-# Misc
-*.bak
-*.tmp
-
-# Android build outputs (modules)
-**/.cxx/
-**/.gradle/
-**/build/
-**/captures/
-**/*.apk
-**/*.aab
-**/*.apks
-**/*.keystore
-**/*.jks
-**/*.hprof
-**/local.properties

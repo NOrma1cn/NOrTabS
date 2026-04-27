@@ -8,7 +8,7 @@
 import { useCallback, useState, useRef, useEffect } from 'react';
 import type { VideoRef } from 'react-native-video';
 import type { PlayerState } from '../types';
-import { TIMING } from '../constants';
+import { DEFAULTS, TIMING } from '../constants';
 
 interface UsePlayerControlsOptions {
   videoRef: React.RefObject<VideoRef | null>;
@@ -43,20 +43,43 @@ export function usePlayerControls(options: UsePlayerControlsOptions) {
     }
   }, []);
 
+  // 封装 updateState 增强逻辑
+  const safeUpdateState = useCallback((partial: Partial<PlayerState>) => {
+    if (partial.showControls === false) {
+      clearHideTimer();
+    }
+    updateState(partial);
+  }, [updateState, clearHideTimer]);
+
   // 自动隐藏控件
   const scheduleHideControls = useCallback(() => {
     clearHideTimer();
+
+    // 如果处于 Seeking 状态或设置面板开启，禁止隐藏
+    if (state.isSeeking || state.isSettingsActive) return;
 
     if (state.isPlaying) {
       hideControlsTimer.current = setTimeout(() => {
         updateState({ showControls: false });
       }, TIMING.CONTROLS_HIDE_DELAY);
     }
-  }, [state.isPlaying, updateState, clearHideTimer]);
+  }, [state.isPlaying, state.isSeeking, state.isSettingsActive, updateState, clearHideTimer]);
+
+  // 设置面板显隐切换
+  const handleSettingsToggle = useCallback((active: boolean) => {
+    updateState({ isSettingsActive: active });
+    if (active) {
+      clearHideTimer();
+    } else {
+      scheduleHideControls();
+    }
+  }, [updateState, clearHideTimer, scheduleHideControls]);
 
   // 组件卸载时清理
   useEffect(() => {
-    return () => clearHideTimer();
+    return () => {
+      clearHideTimer();
+    };
   }, [clearHideTimer]);
 
   // 播放/暂停切换
@@ -108,12 +131,11 @@ export function usePlayerControls(options: UsePlayerControlsOptions) {
     onQualityChange?.(qn);
   }, [onQualityChange]);
 
-  // 全屏切换
+  // 全屏切换 - 只调用外部回调，不在内部触发 setState
+  // 外部（VideoDetail）负责管理全屏状态，避免重复 setState
   const handleToggleFullscreen = useCallback(() => {
-    const newFullscreen = !state.isFullscreen;
-    updateState({ isFullscreen: newFullscreen });
-    onFullscreenChange?.(newFullscreen);
-  }, [state.isFullscreen, updateState, onFullscreenChange]);
+    onFullscreenChange?.(!state.isFullscreen);
+  }, [state.isFullscreen, onFullscreenChange]);
 
   // 弹幕切换
   const handleToggleDanmaku = useCallback(() => {
@@ -145,10 +167,16 @@ export function usePlayerControls(options: UsePlayerControlsOptions) {
     updateState({ volume: clampedVolume });
   }, [updateState]);
 
-  // 亮度调节
+  // 亮度调节（仅应用内效果：通过叠加遮罩实现；不修改系统亮度、不需要权限）
   const handleBrightnessChange = useCallback((brightness: number) => {
-    const clampedBrightness = Math.max(0.2, Math.min(1.5, brightness));
+    const clampedBrightness = Math.max(DEFAULTS.MIN_BRIGHTNESS, Math.min(DEFAULTS.MAX_BRIGHTNESS, brightness));
     updateState({ brightness: clampedBrightness });
+  }, [updateState]);
+
+  // 倍速切换
+  const handleSpeedChange = useCallback((speed: number) => {
+    updateState({ playbackSpeed: speed });
+    // 注意：Media3Player 外部会监听 state 变化或通过 prop 处理实际倍速
   }, [updateState]);
 
   return {
@@ -167,5 +195,7 @@ export function usePlayerControls(options: UsePlayerControlsOptions) {
     handleCloseSettings,
     handleVolumeChange,
     handleBrightnessChange,
+    handleSettingsToggle,
+    handleSpeedChange,
   };
 }

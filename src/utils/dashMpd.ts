@@ -87,10 +87,10 @@ export function generateMpd(dash: DashData): string {
   // 生成视频 AdaptationSet
   const videoRepresentations = selectedVideos
     .sort((a, b) => b.bandwidth - a.bandwidth)
-    .map((v, idx) => {
+    .map((v) => {
       const segBase = v.segmentBase;
       return `
-      <Representation id="video_${idx}" bandwidth="${v.bandwidth}" codecs="${v.codecs}"
+      <Representation id="${v.id}" bandwidth="${v.bandwidth}" codecs="${v.codecs}"
                       mimeType="${v.mimeType}" width="${v.width}" height="${v.height}"
                       frameRate="${v.frameRate}" sar="${v.sar || '1:1'}">
         <BaseURL>${escapeXml(v.baseUrl)}</BaseURL>

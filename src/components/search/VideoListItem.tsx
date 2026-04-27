@@ -22,7 +22,7 @@ const VideoListItem = React.memo(function VideoListItem({ video, onPress }: Vide
   const durationText = formatDuration(video.duration);
 
   // 构建元数据行文本
-  const metaText = [playText, danmakuText, video.pubDate].filter(Boolean).join(' · ');
+  const metaText = [playText, danmakuText, video.publishDate].filter(Boolean).join(' · ');
 
   return (
     <Pressable
